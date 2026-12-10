@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
 import { filterRecords } from '../../core/recordsFilter'
 import { dayLabel, effectiveRecords, groupByDay } from '../../core/derive'
+import { reconciliationDays, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
 import { FixedExpenseSheet } from '../components/FixedExpenseSheet'
@@ -47,6 +48,106 @@ function catHit(e: MoneyRecord, tokens: string[]): boolean {
   if (e.kind === 'routine') return tokens.includes(`routine:${e.category}`)
   if (e.kind === 'budget') return tokens.includes(`budget:${e.budget}`)
   return tokens.includes(e.kind)
+}
+
+function RecordLines({ records, onEdit }: { records: MoneyRecord[]; onEdit: (id: string) => void }) {
+  return records.map((e) => {
+    const d = describe(e)
+    return (
+      <button type="button" className="feed-item" key={e.id} onClick={() => onEdit(e.id)}>
+        <span>
+          {d.label}
+          {'note' in e && e.note ? <span className="muted small"> {e.note}</span> : null}
+        </span>
+        <span className={amountClass(e)}>{d.amount}</span>
+      </button>
+    )
+  })
+}
+
+function DayHeading({ dayKey, outflow, now }: { dayKey: string; outflow: number; now: Date }) {
+  return (
+    <div className="day-head">
+      <span>{dayLabel(dayKey, now)}</span>
+      <span>支出 {moneyExact(outflow)}</span>
+    </div>
+  )
+}
+
+function ReconciliationFooter({ account, day }: { account: string; day: ReconciliationDay }) {
+  const setReconciliationAnchor = useApp((s) => s.setReconciliationAnchor)
+  const clearReconciliationAnchor = useApp((s) => s.clearReconciliationAnchor)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const save = () => {
+    if (draft === null) return
+    const text = draft.trim()
+    if (text === '') return
+    const amount = Number(text)
+    if (!Number.isFinite(amount)) return
+    setReconciliationAnchor(account, day.dayKey, amount)
+    setDraft(null)
+  }
+
+  return (
+    <footer className="day-foot">
+      {day.closing !== null && (
+        <div className="day-foot-row">
+          <span>日终余额</span>
+          <span className="day-foot-figure">{moneyExact(day.closing)}</span>
+        </div>
+      )}
+      {day.anchor !== null && (
+        <div className="day-foot-row">
+          <span>对账锚点</span>
+          <span className="day-foot-figure">{moneyExact(day.anchor)}</span>
+        </div>
+      )}
+      {day.gap !== null && (
+        <div className="day-foot-row">
+          <span>对账差额</span>
+          <span className="day-foot-figure day-foot-gap">{moneyExact(day.gap)}</span>
+        </div>
+      )}
+      {draft === null ? (
+        day.anchor === null ? (
+          <button type="button" className="link" onClick={() => setDraft('')}>
+            记下日终余额
+          </button>
+        ) : (
+          <div className="day-foot-actions">
+            <button type="button" className="link" onClick={() => setDraft(String(day.anchor))}>
+              修改
+            </button>
+            <button type="button" onClick={() => clearReconciliationAnchor(account, day.dayKey)}>
+              清除
+            </button>
+          </div>
+        )
+      ) : (
+        <form
+          className="day-foot-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            save()
+          }}
+        >
+          <input
+            className="field"
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            value={draft}
+            aria-label={day.anchor === null ? '日终余额' : '对账锚点'}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button type="submit" className="link">
+            保存
+          </button>
+        </form>
+      )}
+    </footer>
+  )
 }
 
 export function Records() {
@@ -103,8 +204,12 @@ export function Records() {
   const dateFiltered = filterRecords(records, { from: fromDate, to: toDate })
   const filtered = dateFiltered.filter((e) => matchScope(e) && (catFilter.length === 0 || catHit(e, catFilter)))
 
-  const groups = groupByDay(filtered)
   const now = new Date()
+  const reconciledDays =
+    accountFilter !== '' && catFilter.length === 0
+      ? reconciliationDays(accountFilter, storedRecords, settings.anchors, { from: fromDate, to: toDate }, now)
+      : null
+  const groups = reconciledDays === null ? groupByDay(filtered) : []
 
   const routineCategories = [
     ...new Set([
@@ -152,27 +257,19 @@ export function Records() {
           </button>
         </div>
       </div>
-      {groups.length > 0 ? (
+      {reconciledDays !== null && reconciledDays.length > 0 ? (
+        reconciledDays.map((day) => (
+          <div className="card" key={`${accountFilter}:${day.dayKey}`}>
+            <DayHeading dayKey={day.dayKey} outflow={day.outflow} now={now} />
+            <RecordLines records={day.records} onEdit={setEditingId} />
+            <ReconciliationFooter account={accountFilter} day={day} />
+          </div>
+        ))
+      ) : reconciledDays === null && groups.length > 0 ? (
         groups.map((g) => (
           <div className="card" key={g.dayKey}>
-            <div className="day-head">
-              <span>{dayLabel(g.dayKey, now)}</span>
-              <span>支出 {moneyExact(g.outflow)}</span>
-            </div>
-            {g.records.map((e) => {
-              const d = describe(e)
-              return (
-                <button type="button" className="feed-item" key={e.id} onClick={() => setEditingId(e.id)}>
-                  <span>
-                    {d.label}
-                    {'note' in e && e.note ? <span className="muted small"> {e.note}</span> : null}
-                  </span>
-                  <span className={amountClass(e)}>
-                    {d.amount}
-                  </span>
-                </button>
-              )
-            })}
+            <DayHeading dayKey={g.dayKey} outflow={g.outflow} now={now} />
+            <RecordLines records={g.records} onEdit={setEditingId} />
           </div>
         ))
       ) : (

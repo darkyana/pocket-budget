@@ -398,6 +398,49 @@ button:disabled {
   display: flex;
   justify-content: space-between;
 }
+.day-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--line);
+  font-size: var(--font-caption);
+  color: var(--ink2);
+}
+.feed-item:has(+ .day-foot) {
+  border-bottom: none;
+}
+.day-foot-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.day-foot-figure {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.day-foot-gap {
+  color: var(--warn);
+}
+.day-foot-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+.day-foot-form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.day-foot-form .field {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-caption);
+}
 
 .seg {
   display: flex;
