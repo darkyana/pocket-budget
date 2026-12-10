@@ -563,6 +563,10 @@ button:disabled {
   background: var(--card);
   width: 100%;
   max-width: 430px;
+  max-height: calc(100dvh - env(safe-area-inset-top, 0px) - var(--space-6));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding: var(--space-4) var(--space-4) calc(env(safe-area-inset-bottom) + var(--space-4));
   animation: sheet-in 0.2s ease-out;
@@ -586,8 +590,15 @@ button:disabled {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
   gap: var(--space-3);
   margin-bottom: var(--space-4);
+}
+.sheet-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .sheet-title {
   font-size: var(--font-title);
