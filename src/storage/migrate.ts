@@ -38,6 +38,8 @@ export function migrate(raw: unknown): PersistedState {
     delete settings.commitments
   }
 
+  if (!Array.isArray(settings.anchors)) settings = { ...settings, anchors: [] }
+
   return { schemaVersion: SCHEMA_VERSION, settings: settings as Settings, records: records as MoneyRecord[] }
 }
 

@@ -14,6 +14,7 @@ const settings: Settings = {
     { name: '会员年费', amount: 600, cycle: 'yearly' },
   ],
   accounts: ['储蓄卡'],
+  anchors: [],
 }
 
 const NOW = new Date(2026, 9, 11, 20, 0)

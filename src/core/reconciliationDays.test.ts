@@ -1,0 +1,282 @@
+import { describe, expect, it } from 'vitest'
+import type { MoneyRecord } from './types'
+import { groupByDay } from './derive'
+import { reconciliationDays, type ReconciliationDay } from './reconciliationDays'
+
+const open = { from: '', to: '' }
+const at = (year: number, month: number, day: number, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
+const on = (day: string, amount: number, account = '储蓄卡') => ({ account, day, amount })
+
+const routine = (id: string, amount: number, ts: number, account = '储蓄卡'): MoneyRecord => ({
+  id,
+  ts,
+  kind: 'routine',
+  category: '宠物粮',
+  amount,
+  note: '',
+  account,
+})
+
+const budget = (id: string, dir: 'out' | 'in', amount: number, ts: number, name = '宠物粮', account = '储蓄卡'): MoneyRecord => ({
+  id,
+  ts,
+  kind: 'budget',
+  budget: name,
+  dir,
+  amount,
+  note: '',
+  account,
+})
+
+const fixed = (id: string, amount: number, ts: number, paid: boolean, periodKey: string, account = '储蓄卡'): MoneyRecord => ({
+  id,
+  ts,
+  kind: 'fixed',
+  item: '宠物粮',
+  amount,
+  periodKey,
+  paid,
+  account,
+})
+
+const transfer = (id: string, from: string, to: string, amount: number, ts: number): MoneyRecord => ({
+  id,
+  ts,
+  kind: 'transfer',
+  from,
+  to,
+  amount,
+  note: '',
+})
+
+const shape = (days: ReconciliationDay[]) =>
+  days.map((day) => ({
+    dayKey: day.dayKey,
+    ids: day.records.map((record) => record.id),
+    outflow: day.outflow,
+    closing: day.closing,
+    anchor: day.anchor,
+    gap: day.gap,
+  }))
+
+describe('reconciliation days', () => {
+  it('shows today alone when the account has no 流水 and no anchors', () => {
+    expect(reconciliationDays('储蓄卡', [], [], open, new Date(2026, 11, 10, 8))).toEqual([
+      { dayKey: '2026-12-10', records: [], outflow: 0, closing: null, anchor: null, gap: null },
+    ])
+  })
+
+  it('leaves closing and gap empty when 流水 exist but the account has no anchors', () => {
+    const records = [routine('food', 20, at(2026, 12, 1, 9)), routine('more', 100, at(2026, 12, 2, 9))]
+    expect(shape(reconciliationDays('储蓄卡', records, [], open, new Date(2026, 11, 2, 18)))).toEqual([
+      { dayKey: '2026-12-02', ids: ['more'], outflow: 100, closing: null, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: ['food'], outflow: 20, closing: null, anchor: null, gap: null },
+    ])
+  })
+
+  it('fills every local day from the first activity through today', () => {
+    const opening = 100
+    const spent = 20
+    const records = [routine('food', spent, at(2026, 2, 1, 0, 0))]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-01-31', opening)], open, new Date(2026, 1, 2, 8))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-02-02', ids: [], outflow: 0, closing: opening - spent, anchor: null, gap: null },
+      { dayKey: '2026-02-01', ids: ['food'], outflow: spent, closing: opening - spent, anchor: null, gap: null },
+      { dayKey: '2026-01-31', ids: [], outflow: 0, closing: opening, anchor: opening, gap: null },
+    ])
+  })
+
+  it('walks forward from the first anchor, keeps a gap only when a later anchor differs, and rebases the next day', () => {
+    const first = 8000
+    const later = 7000
+    const inside = 20
+    const next = 100
+    const onLater = 50
+    const after = 10
+    const walkedLater = first - next - onLater
+    const records = [
+      routine('inside', inside, at(2026, 12, 1, 23, 59)),
+      routine('next', next, at(2026, 12, 2, 0, 0)),
+      routine('on-later', onLater, at(2026, 12, 4, 10)),
+      routine('after', after, at(2026, 12, 5, 11)),
+    ]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', first), on('2026-12-04', later)], open, new Date(2026, 11, 5, 18))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-05', ids: ['after'], outflow: after, closing: later - after, anchor: null, gap: null },
+      { dayKey: '2026-12-04', ids: ['on-later'], outflow: onLater, closing: walkedLater, anchor: later, gap: later - walkedLater },
+      { dayKey: '2026-12-03', ids: [], outflow: 0, closing: first - next, anchor: null, gap: null },
+      { dayKey: '2026-12-02', ids: ['next'], outflow: next, closing: first - next, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: ['inside'], outflow: inside, closing: first, anchor: first, gap: null },
+    ])
+
+    const matched = reconciliationDays('储蓄卡', records, [on('2026-12-01', first), on('2026-12-04', walkedLater)], open, new Date(2026, 11, 5, 18))
+    expect(shape(matched).find((day) => day.dayKey === '2026-12-04')).toMatchObject({ closing: walkedLater, anchor: walkedLater, gap: null })
+    expect(shape(matched).find((day) => day.dayKey === '2026-12-05')?.closing).toBe(walkedLater - after)
+  })
+
+  it('walks backward from the first anchor, including a quiet day opened only by the date filter', () => {
+    const first = 8000
+    const before = 10
+    const middle = 100
+    const inside = 20
+    const records = [
+      routine('before', before, at(2026, 12, 1, 9)),
+      routine('middle', middle, at(2026, 12, 2, 9)),
+      routine('inside', inside, at(2026, 12, 3, 9)),
+    ]
+    const anchors = [on('2026-12-03', first)]
+    const today = new Date(2026, 11, 3, 18)
+    const openDays = reconciliationDays('储蓄卡', records, anchors, open, today)
+    expect(openDays.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
+    const filtered = reconciliationDays('储蓄卡', records, anchors, { from: '2026-11-30', to: '2026-12-03' }, today)
+    expect(shape(filtered)).toEqual([
+      { dayKey: '2026-12-03', ids: ['inside'], outflow: inside, closing: first, anchor: first, gap: null },
+      { dayKey: '2026-12-02', ids: ['middle'], outflow: middle, closing: first - (-inside), anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: ['before'], outflow: before, closing: first - (-middle + -inside), anchor: null, gap: null },
+      { dayKey: '2026-11-30', ids: [], outflow: 0, closing: first - (-before + -middle + -inside), anchor: null, gap: null },
+    ])
+  })
+
+  it('applies transfer in, transfer out, and both sides once, without changing 支出', () => {
+    const records = [
+      transfer('out', '储蓄卡', '备用金', 100, at(2026, 12, 2, 14)),
+      routine('food', 20, at(2026, 12, 3, 13)),
+      transfer('in', '现金', '储蓄卡', 40, at(2026, 12, 3, 15)),
+      transfer('both', '储蓄卡', '储蓄卡', 25, at(2026, 12, 3, 16)),
+    ]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', 1000)], open, new Date(2026, 11, 3, 18))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-03', ids: ['both', 'in', 'food'], outflow: 20, closing: 920, anchor: null, gap: null },
+      { dayKey: '2026-12-02', ids: ['out'], outflow: 0, closing: 900, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: [], outflow: 0, closing: 1000, anchor: 1000, gap: null },
+    ])
+    for (const day of days) {
+      if (day.records.length === 0) expect(day.outflow).toBe(0)
+      else expect(day.outflow).toBe(groupByDay(day.records)[0].outflow)
+    }
+  })
+
+  it('decreases for routine, budget out, unassigned budget, and paid fixed, and increases for 回血', () => {
+    const records = [
+      routine('food', 20, at(2026, 12, 2, 10)),
+      budget('budget', 'out', 30, at(2026, 12, 2, 11)),
+      budget('unassigned', 'out', 10, at(2026, 12, 2, 12), ''),
+      budget('back', 'in', 15, at(2026, 12, 2, 13)),
+      fixed('paid', 40, at(2026, 12, 2, 14), true, '2026-12'),
+    ]
+    const inputIds = records.map((record) => record.id)
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', 1000)], open, new Date(2026, 11, 2, 18))
+    expect(records.map((record) => record.id)).toEqual(inputIds)
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-02', ids: ['paid', 'back', 'unassigned', 'budget', 'food'], outflow: 85, closing: 915, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: [], outflow: 0, closing: 1000, anchor: 1000, gap: null },
+    ])
+    expect(days[0].outflow).toBe(groupByDay(days[0].records)[0].outflow)
+  })
+
+  it('ignores an unpaid fixed mark and a paid mark superseded by a later one', () => {
+    const records = [
+      fixed('old', 70, at(2026, 12, 2, 9), true, '2026-11'),
+      fixed('kept', 40, at(2026, 12, 2, 11), true, '2026-12'),
+      fixed('open', 500, at(2026, 12, 2, 12), false, '2026-10'),
+      fixed('cancel', 999, at(2026, 12, 2, 15), false, '2026-11'),
+      fixed('moved', 70, at(2026, 12, 2, 16), true, '2026-12', '现金'),
+    ]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', 500)], open, new Date(2026, 11, 2, 18))
+    expect(shape(days)[0]).toEqual({ dayKey: '2026-12-02', ids: [], outflow: 0, closing: 500, anchor: null, gap: null })
+  })
+
+  it('ignores 流水 and anchors that belong to another account', () => {
+    const records = [
+      routine('food', 20, at(2026, 12, 2, 9)),
+      routine('other', 800, at(2026, 12, 2, 10), '现金'),
+      transfer('side', '现金', '备用金', 300, at(2026, 12, 2, 11)),
+    ]
+    const anchors = [on('2026-12-01', 500), on('2026-12-02', 50, '现金')]
+    const days = reconciliationDays('储蓄卡', records, anchors, open, new Date(2026, 11, 2, 18))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-02', ids: ['food'], outflow: 20, closing: 480, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: [], outflow: 0, closing: 500, anchor: 500, gap: null },
+    ])
+  })
+
+  it('walks zero and negative anchors, including a same-day movement already inside the anchor', () => {
+    const records = [routine('inside', 20, at(2026, 12, 1, 9)), routine('next', 10, at(2026, 12, 2, 9))]
+    const anchors = [on('2026-12-01', 0), on('2026-12-03', -10), on('2026-12-04', -50)]
+    const days = reconciliationDays('储蓄卡', records, anchors, open, new Date(2026, 11, 5, 8))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-05', ids: [], outflow: 0, closing: -50, anchor: null, gap: null },
+      { dayKey: '2026-12-04', ids: [], outflow: 0, closing: -10, anchor: -50, gap: -40 },
+      { dayKey: '2026-12-03', ids: [], outflow: 0, closing: -10, anchor: -10, gap: null },
+      { dayKey: '2026-12-02', ids: ['next'], outflow: 10, closing: -10, anchor: null, gap: null },
+      { dayKey: '2026-12-01', ids: ['inside'], outflow: 20, closing: 0, anchor: 0, gap: null },
+    ])
+  })
+
+  it('keeps the last anchor when the same account is anchored twice on one day', () => {
+    const anchors = [on('2026-12-01', 8000), on('2026-12-01', 5, '现金'), on('2026-12-01', 7900)]
+    expect(reconciliationDays('储蓄卡', [], anchors, open, new Date(2026, 11, 1, 12))).toEqual([
+      { dayKey: '2026-12-01', records: [], outflow: 0, closing: 7900, anchor: 7900, gap: null },
+    ])
+  })
+
+  it('walks anchors and movements outside the selected range, and lists only days inside it', () => {
+    const records = [routine('before', 100, at(2026, 12, 2, 9)), routine('after', 5, at(2026, 12, 6, 9))]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', 8000)], { from: '2026-12-03', to: '2026-12-04' }, new Date(2026, 11, 10, 8))
+    expect(shape(days)).toEqual([
+      { dayKey: '2026-12-04', ids: [], outflow: 0, closing: 7900, anchor: null, gap: null },
+      { dayKey: '2026-12-03', ids: [], outflow: 0, closing: 7900, anchor: null, gap: null },
+    ])
+  })
+
+  it('shows one quiet day when a single-day filter falls inside the cap', () => {
+    const days = reconciliationDays('储蓄卡', [], [on('2026-12-01', 8000)], { from: '2026-12-05', to: '2026-12-05' }, new Date(2026, 11, 10, 8))
+    expect(shape(days)).toEqual([{ dayKey: '2026-12-05', ids: [], outflow: 0, closing: 8000, anchor: null, gap: null }])
+  })
+
+  it('omits quiet days after today and still shows later activity the span reaches', () => {
+    const today = new Date(2026, 11, 10, 8)
+    const records = [routine('later', 30, at(2026, 12, 15, 9))]
+    const days = reconciliationDays('储蓄卡', records, [on('2026-12-01', 8000)], open, today)
+    expect(days.map((day) => day.dayKey)).toEqual([
+      '2026-12-15',
+      '2026-12-10',
+      '2026-12-09',
+      '2026-12-08',
+      '2026-12-07',
+      '2026-12-06',
+      '2026-12-05',
+      '2026-12-04',
+      '2026-12-03',
+      '2026-12-02',
+      '2026-12-01',
+    ])
+    expect(shape(days).find((day) => day.dayKey === '2026-12-15')).toEqual({
+      dayKey: '2026-12-15',
+      ids: ['later'],
+      outflow: 30,
+      closing: 7970,
+      anchor: null,
+      gap: null,
+    })
+    expect(days.find((day) => day.dayKey === '2026-12-10')?.closing).toBe(8000)
+    const gap = { from: '2026-12-12', to: '2026-12-14' }
+    expect(reconciliationDays('储蓄卡', records, [on('2026-12-01', 8000)], gap, today)).toEqual([])
+    expect(reconciliationDays('储蓄卡', records, [on('2026-12-01', 8000)], { from: '2026-12-15', to: '2026-12-15' }, today).map((day) => day.dayKey)).toEqual(['2026-12-15'])
+  })
+
+  it('yields no days for a range entirely after today when that range has no 流水 and no anchors', () => {
+    const today = new Date(2026, 11, 10, 8)
+    expect(reconciliationDays('储蓄卡', [], [], { from: '2026-12-12', to: '2026-12-18' }, today)).toEqual([])
+    expect(reconciliationDays('储蓄卡', [], [on('2026-12-01', 8000)], { from: '2026-12-12', to: '2026-12-18' }, today)).toEqual([])
+    expect(reconciliationDays('储蓄卡', [routine('later', 30, at(2026, 12, 15, 9))], [on('2026-12-01', 8000)], { from: '2026-12-16', to: '2026-12-18' }, today)).toEqual([])
+  })
+
+  it.each([
+    { from: '2026-12-01', to: '' },
+    { from: '', to: '2026-12-02' },
+    { from: '2026-12-02', to: '2026-12-01' },
+  ])('rejects incomplete or reversed ranges: %j', (dates) => {
+    expect(() => reconciliationDays('储蓄卡', [], [], dates, new Date(2026, 11, 10, 8))).toThrow('请选择完整且有效的日期范围')
+  })
+})
