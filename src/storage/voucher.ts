@@ -78,6 +78,7 @@ export function buildFamilyLedgerVoucher(records: MoneyRecord[]): { voucher: Fam
   let transfers = 0
   for (const e of effectiveRecords(records)) {
     if (e.kind === 'fixed' && !e.paid) continue
+    if (e.kind === 'income') continue
     const date = dayKeyOf(e.ts)
     const suffix = 'note' in e && e.note.trim() ? ` — ${e.note.trim()}` : ''
     const amount = round2(e.amount)

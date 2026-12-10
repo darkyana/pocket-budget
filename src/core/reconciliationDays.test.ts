@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MoneyRecord } from './types'
 import { groupByDay } from './derive'
-import { reconciliationDays, type ReconciliationDay } from './reconciliationDays'
+import { feedDays, reconciliationDays, type ReconciliationDay } from './reconciliationDays'
 
 const open = { from: '', to: '' }
 const at = (year: number, month: number, day: number, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
@@ -62,7 +62,7 @@ const shape = (days: ReconciliationDay[]) =>
 describe('reconciliation days', () => {
   it('shows today alone when the account has no 流水 and no anchors', () => {
     expect(reconciliationDays('储蓄卡', [], [], open, new Date(2026, 11, 10, 8))).toEqual([
-      { dayKey: '2026-12-10', records: [], outflow: 0, closing: null, anchor: null, gap: null },
+      { dayKey: '2026-12-10', records: [], outflow: 0, income: null, closing: null, anchor: null, gap: null },
     ])
   })
 
@@ -216,7 +216,7 @@ describe('reconciliation days', () => {
   it('keeps the last anchor when the same account is anchored twice on one day', () => {
     const anchors = [on('2026-12-01', 8000), on('2026-12-01', 5, '现金'), on('2026-12-01', 7900)]
     expect(reconciliationDays('储蓄卡', [], anchors, open, new Date(2026, 11, 1, 12))).toEqual([
-      { dayKey: '2026-12-01', records: [], outflow: 0, closing: 7900, anchor: 7900, gap: null },
+      { dayKey: '2026-12-01', records: [], outflow: 0, income: null, closing: 7900, anchor: 7900, gap: null },
     ])
   })
 
@@ -278,5 +278,159 @@ describe('reconciliation days', () => {
     { from: '2026-12-02', to: '2026-12-01' },
   ])('rejects incomplete or reversed ranges: %j', (dates) => {
     expect(() => reconciliationDays('储蓄卡', [], [], dates, new Date(2026, 11, 10, 8))).toThrow('请选择完整且有效的日期范围')
+  })
+
+  it('keeps 收入 beside 支出 and in the single-account 日终余额 walk', () => {
+    const income = (id: string, amount: number, ts: number, account = '储蓄卡', note = ''): MoneyRecord => ({
+      id,
+      ts,
+      kind: 'income',
+      account,
+      amount,
+      note,
+    })
+    const meals: MoneyRecord = {
+      id: 'meals',
+      ts: at(2026, 12, 2, 12),
+      kind: 'routine',
+      category: '三餐',
+      amount: 30,
+      note: '',
+      account: '储蓄卡',
+    }
+    const records = [
+      routine('inside', 20, at(2026, 12, 1, 9)),
+      income('early', 2000, at(2026, 12, 2, 10)),
+      income('other', 999, at(2026, 12, 2, 11), '备用金'),
+      meals,
+      income('pay', 3000, at(2026, 12, 2, 18), '储蓄卡', '示例公司'),
+      transfer('move', '储蓄卡', '备用金', 80, at(2026, 12, 3, 10)),
+    ]
+    const anchors = [on('2026-12-01', 8000)]
+    const today = new Date(2026, 11, 3, 18)
+    const days = feedDays(records, '储蓄卡', [], anchors, open, today)
+    const dec2 = days.find((day) => day.dayKey === '2026-12-02')
+    expect(days.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
+    expect(dec2?.records.map((record) => record.id)).toEqual(['pay', 'meals', 'early'])
+    expect(dec2?.records.find((record) => record.id === 'pay')).toMatchObject({ account: '储蓄卡', note: '示例公司' })
+    expect(dec2?.records.find((record) => record.id === 'early')).toMatchObject({ account: '储蓄卡', note: '' })
+    expect(dec2).toMatchObject({ outflow: 30, income: 5000, closing: 12970, reconciled: true })
+    expect(groupByDay(dec2?.records ?? [])[0]).toMatchObject({ outflow: 30, income: 5000 })
+    expect(days.find((day) => day.dayKey === '2026-12-03')).toMatchObject({
+      outflow: 0,
+      income: null,
+      closing: 12890,
+      reconciled: true,
+    })
+    expect(days.find((day) => day.dayKey === '2026-12-03')?.records.map((record) => record.id)).toEqual(['move'])
+    expect(days.find((day) => day.dayKey === '2026-12-01')).toMatchObject({
+      outflow: 20,
+      income: null,
+      closing: 8000,
+      anchor: 8000,
+      gap: null,
+    })
+
+    const hidden = feedDays(
+      records.filter((record) => record.id !== 'move'),
+      '储蓄卡',
+      [],
+      anchors,
+      { from: '2026-12-04', to: '2026-12-04' },
+      new Date(2026, 11, 4, 18),
+    )
+    expect(hidden).toEqual([
+      {
+        dayKey: '2026-12-04',
+        records: [],
+        outflow: 0,
+        income: null,
+        closing: 12970,
+        anchor: null,
+        gap: null,
+        reconciled: true,
+      },
+    ])
+
+    const before = feedDays(
+      [income('arrived', 40, at(2026, 11, 30, 9), '储蓄卡', '示例公司')],
+      '储蓄卡',
+      [],
+      [on('2026-12-03', 8000)],
+      { from: '2026-11-29', to: '2026-12-03' },
+      new Date(2026, 11, 3, 18),
+    )
+    expect(before.find((day) => day.dayKey === '2026-11-30')).toMatchObject({
+      outflow: 0,
+      income: 40,
+      closing: 8000,
+      records: [expect.objectContaining({ id: 'arrived', account: '储蓄卡', note: '示例公司' })],
+    })
+    expect(before.find((day) => day.dayKey === '2026-11-29')).toMatchObject({ records: [], outflow: 0, income: null, closing: 7960 })
+    expect(before.find((day) => day.dayKey === '2026-12-03')).toMatchObject({ closing: 8000, anchor: 8000, income: null })
+
+    const anchoredIncome = feedDays(
+      [income('same-day', 500, at(2026, 12, 1, 15), '储蓄卡', '示例公司')],
+      '储蓄卡',
+      [],
+      [on('2026-12-01', 8000)],
+      open,
+      new Date(2026, 11, 2, 18),
+    )
+    expect(anchoredIncome.find((day) => day.dayKey === '2026-12-01')).toMatchObject({
+      outflow: 0,
+      income: 500,
+      closing: 8000,
+      anchor: 8000,
+    })
+    expect(anchoredIncome.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ income: null, outflow: 0, closing: 8000 })
+
+    const unanchored = feedDays(
+      [income('pay', 5000, at(2026, 12, 2, 18), '储蓄卡', '示例公司'), meals],
+      '储蓄卡',
+      [],
+      [],
+      open,
+      today,
+    )
+    expect(unanchored.find((day) => day.dayKey === '2026-12-02')).toMatchObject({
+      outflow: 30,
+      income: 5000,
+      closing: null,
+      reconciled: true,
+    })
+
+    const reserve = feedDays(records, '备用金', [], [], open, today)
+    expect(reserve.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02'])
+    expect(reserve.find((day) => day.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['other'])
+    expect(reserve.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ income: 999, outflow: 0, closing: null })
+    expect(reserve.every((day) => day.records.every((record) => record.kind !== 'income' || record.account === '备用金'))).toBe(true)
+
+    const spendingOnly = feedDays(records, '储蓄卡', ['routine:三餐'], anchors, open, today)
+    expect(spendingOnly.map((day) => day.dayKey)).toEqual(['2026-12-02'])
+    expect(spendingOnly[0]).toMatchObject({
+      outflow: 30,
+      income: null,
+      closing: null,
+      anchor: null,
+      gap: null,
+      reconciled: false,
+    })
+    expect(spendingOnly[0].records.map((record) => record.id)).toEqual(['meals'])
+
+    const incomeOnly = feedDays(records, '储蓄卡', ['income'], anchors, open, today)
+    expect(incomeOnly.map((day) => ({ dayKey: day.dayKey, ids: day.records.map((record) => record.id), income: day.income, outflow: day.outflow, closing: day.closing }))).toEqual([
+      { dayKey: '2026-12-02', ids: ['pay', 'early'], income: 5000, outflow: 0, closing: null },
+    ])
+
+    const union = feedDays(records, '储蓄卡', ['income', 'routine:三餐'], anchors, open, today)
+    expect(union.map((day) => day.dayKey)).toEqual(['2026-12-02'])
+    expect(union[0].records.map((record) => record.id)).toEqual(['pay', 'meals', 'early'])
+    expect(union[0]).toMatchObject({ outflow: 30, income: 5000, closing: null, reconciled: false })
+
+    const all = feedDays(records, '', [], anchors, open, today)
+    expect(all.find((day) => day.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['pay', 'meals', 'other', 'early'])
+    expect(all.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ outflow: 30, income: 5999, closing: null, reconciled: false })
+    expect(all.find((day) => day.dayKey === '2026-12-03')).toMatchObject({ income: null, outflow: 0, closing: null })
   })
 })

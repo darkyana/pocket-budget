@@ -14,9 +14,11 @@ export type EntryTarget =
   | { type: 'routine'; category: string }
   | { type: 'budget'; budget: string }
   | { type: 'transfer' }
+  | { type: 'income' }
   | { type: 'free' }
 
-type EntryKind = 'routine' | 'budget' | 'transfer'
+type EntryKind = 'routine' | 'budget' | 'transfer' | 'income'
+type SheetKind = 'routine' | 'budget' | 'transfer'
 
 export function EntrySheet({
   target,
@@ -30,6 +32,7 @@ export function EntrySheet({
   const addRhythm = useApp((s) => s.addRhythm)
   const addBudgetEntry = useApp((s) => s.addBudgetEntry)
   const addTransfer = useApp((s) => s.addTransfer)
+  const addIncome = useApp((s) => s.addIncome)
   const editRecord = useApp((s) => s.editRecord)
   const saveEntryRecord = useApp((s) => s.saveEntryRecord)
   const deleteRecord = useApp((s) => s.deleteRecord)
@@ -41,7 +44,7 @@ export function EntrySheet({
   const toast = useToast((s) => s.show)
 
   const kindSwitchable = !!existing && (existing.kind === 'routine' || existing.kind === 'budget')
-  const [freeSel, setFreeSel] = useState<EntryKind>('routine')
+  const [freeSel, setFreeSel] = useState<SheetKind>('routine')
   const routineCategoryOptions = [...new Set([...Object.values(dayPlans).flat().map((b) => b.name), ...(existing?.kind === 'routine' ? [existing.category] : [])])]
   const budgetOptions = [...new Set([...budgets.map((p) => p.name), ...(existing?.kind === 'budget' ? [existing.budget] : [])])]
 
@@ -70,11 +73,13 @@ export function EntrySheet({
   const amountOk = Number.isFinite(amountNum) && amountNum > 0
   const transferOk = amountOk && from.trim() !== '' && to.trim() !== '' && from.trim() !== to.trim()
   const formKind: EntryKind =
-    target.type === 'free' ? freeSel : kindSwitchable ? kindSel : target.type
+    target.type === 'income' ? 'income' : target.type === 'free' ? freeSel : kindSwitchable ? kindSel : target.type
   const canSubmit =
     formKind === 'transfer'
       ? transferOk
-      : amountOk && account.trim() !== '' && (formKind === 'routine' ? categoryPick !== '' : budgetPick !== '')
+      : formKind === 'income'
+        ? amountOk && account.trim() !== ''
+        : amountOk && account.trim() !== '' && (formKind === 'routine' ? categoryPick !== '' : budgetPick !== '')
   const kindPickable = kindSwitchable || target.type === 'free'
 
   function submit() {
@@ -100,6 +105,7 @@ export function EntrySheet({
     if (formKind === 'routine') addRhythm(target.type === 'routine' ? target.category : categoryPick, amountNum, note.trim(), account, date)
     else if (formKind === 'budget')
       addBudgetEntry(target.type === 'budget' ? target.budget : budgetPick, dir, amountNum, note.trim(), account, date)
+    else if (formKind === 'income') addIncome(account, amountNum, note.trim(), date)
     else addTransfer(from.trim(), to.trim(), amountNum, note.trim(), date)
     if (again) {
       toast(`已记 ${money(amountNum)}`)
@@ -115,7 +121,9 @@ export function EntrySheet({
         ? `预算 · ${target.budget}`
         : target.type === 'free'
           ? '记一笔'
-          : '走一笔账'
+          : target.type === 'income'
+            ? '记一笔收入'
+            : '走一笔账'
   const title = !existing
     ? baseTitle
     : kindSwitchable
@@ -124,7 +132,7 @@ export function EntrySheet({
         : `编辑 · 预算 · ${budgetPick}`
       : `编辑 · ${baseTitle}`
 
-  const switchKind = (k: EntryKind) => {
+  const switchKind = (k: SheetKind) => {
     if (target.type === 'free') setFreeSel(k)
     else if (k !== 'transfer') setKindSel(k)
   }
@@ -152,8 +160,8 @@ export function EntrySheet({
           }
         }}
       >
-        {kindPickable && (
-          <SegmentedControl<EntryKind>
+        {kindPickable && formKind !== 'income' && (
+          <SegmentedControl<SheetKind>
             value={formKind}
             options={[
               { value: 'routine', label: '日常' },
@@ -222,7 +230,7 @@ export function EntrySheet({
         )}
         {formKind !== 'transfer' && (
           <div className="field-row">
-            <label htmlFor="ef-account">用的哪个账户</label>
+            <label htmlFor="ef-account">{formKind === 'income' ? '到了哪个账户' : '用的哪个账户'}</label>
             <AccountPicker
               id="ef-account"
               value={account}

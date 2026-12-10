@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
-import { filterRecords } from '../../core/recordsFilter'
-import { dayLabel, effectiveRecords, groupByDay } from '../../core/derive'
-import { reconciliationDays, type ReconciliationDay } from '../../core/reconciliationDays'
+import { filterRecords, recordMatches } from '../../core/recordsFilter'
+import { dayLabel, effectiveRecords } from '../../core/derive'
+import { feedDays, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
 import { FixedExpenseSheet } from '../components/FixedExpenseSheet'
@@ -28,11 +28,13 @@ function describe(e: MoneyRecord): { label: string; amount: string } {
       }
     case 'transfer':
       return { label: `走账 · ${e.from} → ${e.to}`, amount: moneyExact(e.amount) }
+    case 'income':
+      return { label: `收入 · ${e.account}`, amount: moneyExact(e.amount) }
   }
 }
 
 function amountClass(e: MoneyRecord): string {
-  if (e.kind === 'budget' && e.dir === 'in') return 'amt-in'
+  if (e.kind === 'income' || (e.kind === 'budget' && e.dir === 'in')) return 'amt-in'
   if (e.kind === 'transfer') return 'amt-transfer'
   return 'amt-out'
 }
@@ -41,13 +43,8 @@ function targetOf(e: MoneyRecord): EntryTarget | null {
   if (e.kind === 'routine') return { type: 'routine', category: e.category }
   if (e.kind === 'budget') return { type: 'budget', budget: e.budget }
   if (e.kind === 'transfer') return { type: 'transfer' }
+  if (e.kind === 'income') return { type: 'income' }
   return null
-}
-
-function catHit(e: MoneyRecord, tokens: string[]): boolean {
-  if (e.kind === 'routine') return tokens.includes(`routine:${e.category}`)
-  if (e.kind === 'budget') return tokens.includes(`budget:${e.budget}`)
-  return tokens.includes(e.kind)
 }
 
 function RecordLines({ records, onEdit }: { records: MoneyRecord[]; onEdit: (id: string) => void }) {
@@ -65,11 +62,14 @@ function RecordLines({ records, onEdit }: { records: MoneyRecord[]; onEdit: (id:
   })
 }
 
-function DayHeading({ dayKey, outflow, now }: { dayKey: string; outflow: number; now: Date }) {
+function DayHeading({ dayKey, outflow, income, now }: { dayKey: string; outflow: number; income: number | null; now: Date }) {
   return (
     <div className="day-head">
       <span>{dayLabel(dayKey, now)}</span>
-      <span>支出 {moneyExact(outflow)}</span>
+      <span className="day-head-figures">
+        <span>支出 {moneyExact(outflow)}</span>
+        {income !== null ? <span>收入 {moneyExact(income)}</span> : null}
+      </span>
     </div>
   )
 }
@@ -188,28 +188,11 @@ export function Records() {
     return ''
   })()
 
-  const matchScope = (e: MoneyRecord) => {
-    if (accountFilter) {
-      if ('account' in e && e.account) {
-        if (e.account !== accountFilter) return false
-      } else if (e.kind === 'transfer') {
-        if (e.from !== accountFilter && e.to !== accountFilter) return false
-      } else {
-        return false
-      }
-    }
-    return true
-  }
-
   const dateFiltered = filterRecords(records, { from: fromDate, to: toDate })
-  const filtered = dateFiltered.filter((e) => matchScope(e) && (catFilter.length === 0 || catHit(e, catFilter)))
+  const filtered = dateFiltered.filter((e) => recordMatches(e, accountFilter, catFilter))
 
   const now = new Date()
-  const reconciledDays =
-    accountFilter !== '' && catFilter.length === 0
-      ? reconciliationDays(accountFilter, storedRecords, settings.anchors, { from: fromDate, to: toDate }, now)
-      : null
-  const groups = reconciledDays === null ? groupByDay(filtered) : []
+  const days = feedDays(storedRecords, accountFilter, catFilter, settings.anchors, { from: fromDate, to: toDate }, now)
 
   const routineCategories = [
     ...new Set([
@@ -221,12 +204,13 @@ export function Records() {
     ...new Set([...settings.budgets.map((b) => b.name), ...records.flatMap((e) => (e.kind === 'budget' ? [e.budget] : []))]),
   ]
 
-  const scoped = dateFiltered.filter(matchScope)
+  const scoped = dateFiltered.filter((e) => recordMatches(e, accountFilter, []))
   const catCounts = {
     routine: scoped.filter((e) => e.kind === 'routine').length,
     budget: scoped.filter((e) => e.kind === 'budget').length,
     fixed: scoped.filter((e) => e.kind === 'fixed').length,
     transfer: scoped.filter((e) => e.kind === 'transfer').length,
+    income: scoped.filter((e) => e.kind === 'income').length,
     routineCat: Object.fromEntries(routineCategories.map((c) => [c, scoped.filter((e) => e.kind === 'routine' && e.category === c).length])),
     budgetCat: Object.fromEntries(budgetNames.map((b) => [b, scoped.filter((e) => e.kind === 'budget' && e.budget === b).length])),
   }
@@ -257,19 +241,12 @@ export function Records() {
           </button>
         </div>
       </div>
-      {reconciledDays !== null && reconciledDays.length > 0 ? (
-        reconciledDays.map((day) => (
+      {days.length > 0 ? (
+        days.map((day) => (
           <div className="card" key={`${accountFilter}:${day.dayKey}`}>
-            <DayHeading dayKey={day.dayKey} outflow={day.outflow} now={now} />
+            <DayHeading dayKey={day.dayKey} outflow={day.outflow} income={day.income} now={now} />
             <RecordLines records={day.records} onEdit={setEditingId} />
-            <ReconciliationFooter account={accountFilter} day={day} />
-          </div>
-        ))
-      ) : reconciledDays === null && groups.length > 0 ? (
-        groups.map((g) => (
-          <div className="card" key={g.dayKey}>
-            <DayHeading dayKey={g.dayKey} outflow={g.outflow} now={now} />
-            <RecordLines records={g.records} onEdit={setEditingId} />
+            {day.reconciled && <ReconciliationFooter account={accountFilter} day={day} />}
           </div>
         ))
       ) : (
