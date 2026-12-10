@@ -19,9 +19,10 @@ const v1 = {
 }
 
 describe('migrate', () => {
-  it('v1 → v3：monthKey 搬到 periodKey，kind 值与设置键统一到新术语，weekAllow 丢弃', () => {
+  it('v1 → v4：monthKey 搬到 periodKey，kind 值与设置键统一到新术语，weekAllow 丢弃，补上锚点', () => {
     const s = migrate(v1)
-    expect(s.schemaVersion).toBe(3)
+    expect(s.schemaVersion).toBe(4)
+    expect(s.settings.anchors).toEqual([])
     expect(s.records.map((r) => r.kind)).toEqual(['routine', 'budget', 'fixed', 'transfer'])
     const b = s.records[1] as any
     expect(b.budget).toBe('购物')
@@ -35,7 +36,7 @@ describe('migrate', () => {
     expect((s.settings as any).commitments).toBeUndefined()
   })
 
-  it('v2 → v3：periodKey 保留，kind 与设置键统一', () => {
+  it('v2 → v4：periodKey 保留，kind 与设置键统一，补上锚点', () => {
     const v2 = {
       ...v1,
       schemaVersion: 2,
@@ -45,7 +46,8 @@ describe('migrate', () => {
       ],
     }
     const s = migrate(v2)
-    expect(s.schemaVersion).toBe(3)
+    expect(s.schemaVersion).toBe(4)
+    expect(s.settings.anchors).toEqual([])
     expect(s.records[0].kind).toBe('fixed')
     expect((s.records[0] as any).periodKey).toBe('2026-09')
     expect(s.records[1].kind).toBe('budget')
@@ -54,15 +56,62 @@ describe('migrate', () => {
     expect(s.settings.fixedExpenses).toEqual([{ name: '宠物粮', amount: 400 }])
   })
 
-  it('v3 数据原样通过（records 键），不重复迁移', () => {
-    const s = migrate(freshState())
-    expect(s.schemaVersion).toBe(3)
-    expect(s.records).toEqual([])
+  it('v3 缺锚点时补空数组，流水原样保留，schema 升到 4', () => {
+    const v3 = {
+      schemaVersion: 3,
+      settings: {
+        dayType: '工作日',
+        dayPlans: {},
+        budgets: [],
+        fixedExpenses: [],
+        accounts: ['储蓄卡'],
+      },
+      records: [
+        { id: 'a', ts: 1, kind: 'routine', category: '宠物粮', amount: 20, note: '', account: '储蓄卡' },
+      ],
+    }
+    const s = migrate(v3)
+    expect(s.schemaVersion).toBe(4)
+    expect(s.settings.anchors).toEqual([])
+    expect(s.settings.accounts).toEqual(['储蓄卡'])
+    expect(s.records).toEqual(v3.records)
+  })
+
+  it('已有锚点的状态原样保留，不改流水', () => {
+    const anchors = [
+      { account: '储蓄卡', day: '2026-12-01', amount: 8000 },
+      { account: '备用金', day: '2026-12-02', amount: -12.5 },
+    ]
+    const records = [
+      { id: 'a', ts: 1, kind: 'transfer', from: '现金', to: '储蓄卡', amount: 500, note: '' },
+    ]
+    const s = migrate({
+      schemaVersion: 3,
+      settings: {
+        dayType: '工作日',
+        dayPlans: {},
+        budgets: [],
+        fixedExpenses: [],
+        accounts: ['储蓄卡', '备用金', '现金'],
+        anchors,
+      },
+      records,
+    })
+    expect(s.schemaVersion).toBe(4)
+    expect(s.settings.anchors).toEqual(anchors)
+    expect(s.records).toEqual(records)
+  })
+
+  it('出厂状态带空锚点', () => {
+    const s = freshState()
+    expect(s.schemaVersion).toBe(4)
+    expect(s.settings.anchors).toEqual([])
+    expect(migrate(s)).toEqual(s)
   })
 
   it('损坏数据回退出厂', () => {
     expect(migrate(null)).toEqual(freshState())
-    expect(migrate({ schemaVersion: 99, settings: {}, events: [] }).schemaVersion).toBe(3)
+    expect(migrate({ schemaVersion: 99, settings: {}, events: [] }).schemaVersion).toBe(4)
     expect(migrate({ schemaVersion: 2, settings: null, events: [] })).toEqual(freshState())
   })
 

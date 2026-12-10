@@ -127,6 +127,8 @@ interface AppState {
   clearPendingCats(): void
   updateSettings(mutate: (draft: Settings) => void): void
   removeAccount(name: string): void
+  setReconciliationAnchor(account: string, day: string, amount: number): void
+  clearReconciliationAnchor(account: string, day: string): void
   saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): string
   saveBudget(index: number, next: Settings['budgets'][number]): void
   clearRecords(): void
@@ -400,10 +402,31 @@ export const useApp = create<AppState>()((set, get) => ({
       settings: {
         ...s.settings,
         accounts: s.settings.accounts.filter((a) => a !== name),
+        anchors: s.settings.anchors.filter((a) => a.account !== name),
         ...(s.settings.lastAccount === name ? { lastAccount: undefined } : {}),
         ...(s.settings.lastTransferTo === name ? { lastTransferTo: undefined } : {}),
       },
     })
+    persist(get())
+  },
+
+  setReconciliationAnchor(account, day, amount) {
+    if (!Number.isFinite(amount)) throw new Error('金额必须是有限数字')
+    const s = get()
+    const anchors = s.settings.anchors.slice()
+    const index = anchors.findIndex((a) => a.account === account && a.day === day)
+    const next = { account, day, amount }
+    if (index >= 0) anchors[index] = next
+    else anchors.push(next)
+    set({ settings: { ...s.settings, anchors } })
+    persist(get())
+  },
+
+  clearReconciliationAnchor(account, day) {
+    const s = get()
+    const anchors = s.settings.anchors.filter((a) => a.account !== account || a.day !== day)
+    if (anchors.length === s.settings.anchors.length) return
+    set({ settings: { ...s.settings, anchors } })
     persist(get())
   },
 

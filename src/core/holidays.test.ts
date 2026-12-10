@@ -72,6 +72,7 @@ const base: Settings = {
   budgets: [],
   fixedExpenses: [],
   accounts: [],
+  anchors: [],
 }
 
 describe('autoDayType / todayDayType 日型推断', () => {
