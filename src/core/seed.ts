@@ -32,5 +32,6 @@ export function defaultSettings(now: Date): Settings {
       { name: '会员年费', amount: 200, cycle: 'yearly' },
     ],
     accounts: ['现金', '储蓄卡', '备用金'],
+    anchors: [],
   }
 }

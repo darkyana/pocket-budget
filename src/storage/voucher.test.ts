@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildFamilyLedgerVoucher } from './voucher'
+import { buildFamilyLedgerVoucher, buildVoucher, parseVoucher } from './voucher'
+import { freshState } from './migrate'
 import { timestampOf } from '../core/time'
-import type { MoneyRecord } from '../core/types'
+import { SCHEMA_VERSION, type MoneyRecord } from '../core/types'
 
 const ts = (date: string) => timestampOf(date, new Date(2026, 0, 1, 12, 0, 0))
 
@@ -61,5 +62,57 @@ describe('buildFamilyLedgerVoucher', () => {
     expect(skipped).toBe(2)
     expect(voucher.meta.transfers).toBe(0)
     expect(voucher.meta.skipped_no_account).toBe(2)
+  })
+})
+
+describe('pocket-budget voucher 对账锚点', () => {
+  const record: MoneyRecord = {
+    id: 'a',
+    ts: 1,
+    kind: 'routine',
+    category: '宠物粮',
+    amount: 20,
+    note: '',
+    account: '储蓄卡',
+  }
+
+  it('往返保留锚点与流水', () => {
+    const anchors = [
+      { account: '储蓄卡', day: '2026-12-01', amount: 8000 },
+      { account: '备用金', day: '2026-12-02', amount: -20 },
+      { account: '现金', day: '2026-12-03', amount: 0 },
+    ]
+    const state = {
+      schemaVersion: SCHEMA_VERSION,
+      settings: { ...freshState().settings, anchors },
+      records: [record],
+    }
+    const back = parseVoucher(JSON.stringify(buildVoucher(state)))
+    expect(back.schemaVersion).toBe(4)
+    expect(back.settings.anchors).toEqual(anchors)
+    expect(back.records).toEqual([record])
+  })
+
+  it('旧凭证没有锚点时补空数组，流水仍在', () => {
+    const full = freshState().settings
+    const settings = {
+      dayType: full.dayType,
+      dayPlans: full.dayPlans,
+      budgets: full.budgets,
+      fixedExpenses: full.fixedExpenses,
+      accounts: full.accounts,
+    }
+    const file = {
+      format: 'pocket-budget/voucher',
+      schemaVersion: 3,
+      exported_at: '2026-12-01T00:00:00.000Z',
+      settings,
+      records: [record],
+    }
+    const back = parseVoucher(JSON.stringify(file))
+    expect(back.schemaVersion).toBe(4)
+    expect(back.settings.anchors).toEqual([])
+    expect(back.records).toEqual([record])
+    expect(back.settings.accounts).toEqual(full.accounts)
   })
 })
