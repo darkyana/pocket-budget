@@ -30,11 +30,11 @@ const diffText = (d: DayRetro) => (d.spent > d.expect ? `超 ${money(d.spent - d
 
 const CAL_WEEK = ['一', '二', '三', '四', '五', '六', '日']
 
-const KIND_LABELS: Record<MonthKindKey | 'transfer', string> = {
+const KIND_LABELS: Record<MonthKindKey | 'income', string> = {
   routine: '日常',
   budget: '预算',
   fixed: '固定',
-  transfer: '走账',
+  income: '收入',
 }
 
 export function QuickRetro() {
@@ -99,11 +99,11 @@ export function QuickRetro() {
   const leadPad = (new Date(month.getFullYear(), month.getMonth(), 1).getDay() + 6) % 7
   const monthLabel = `${month.getFullYear()}年${month.getMonth() + 1}月`
 
-  const kindCards: Array<{ kind: MonthKindKey | 'transfer'; metric: string; note: string; sub: string }> = [
+  const kindCards: Array<{ kind: MonthKindKey | 'income'; metric: string; note: string; sub: string }> = [
     { kind: 'routine', metric: money(routineKind.amount), note: '日常支出', sub: `${routineKind.count} 笔` },
     { kind: 'budget', metric: money(budgetKind.amount), note: '预算净支出', sub: `${budgetKind.count} 笔` },
     { kind: 'fixed', metric: money(fixedKind.amount), note: '固定已付', sub: `已付 ${fixedPaidCount}/${fixedItems.length} 项` },
-    { kind: 'transfer', metric: `${overview.transfers} 次`, note: '内部走账 · 不计支出', sub: '' },
+    { kind: 'income', metric: money(overview.income), note: '不计支出', sub: '' },
   ]
 
   return (

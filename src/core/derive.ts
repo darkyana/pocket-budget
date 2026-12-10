@@ -286,6 +286,7 @@ export interface MonthOverview {
   totalAmount: number
   totalCount: number
   transfers: number
+  income: number
   unassigned: MoneyStat | null
 }
 
@@ -317,6 +318,7 @@ export function monthOverview(records: MoneyRecord[], now: Date): MonthOverview 
     totalAmount: kinds.reduce((s, k) => s + k.amount, 0) + looseAmount,
     totalCount: kinds.reduce((s, k) => s + k.count, 0),
     transfers: records.filter((e) => e.kind === 'transfer' && inMonth(e.ts)).length,
+    income: records.reduce((sum, e) => (e.kind === 'income' && inMonth(e.ts) ? sum + e.amount : sum), 0),
     unassigned: looseCount > 0 ? { count: looseCount, amount: looseAmount } : null,
   }
 }
@@ -423,6 +425,18 @@ export interface DayGroup {
   dayKey: string
   records: MoneyRecord[]
   outflow: number
+  income: number | null
+}
+
+export function incomeTotal(records: MoneyRecord[]): number | null {
+  let total = 0
+  let found = false
+  for (const record of records) {
+    if (record.kind !== 'income') continue
+    found = true
+    total += record.amount
+  }
+  return found ? total : null
 }
 
 export function groupByDay(records: MoneyRecord[]): DayGroup[] {
@@ -443,7 +457,7 @@ export function groupByDay(records: MoneyRecord[]): DayGroup[] {
         if (e.kind === 'fixed') return s + e.amount
         return s
       }, 0)
-      return { dayKey, records: sorted, outflow }
+      return { dayKey, records: sorted, outflow, income: incomeTotal(sorted) }
     })
 }
 

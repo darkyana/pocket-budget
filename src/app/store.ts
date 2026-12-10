@@ -102,6 +102,7 @@ interface AppState {
   addBudgetEntry(budget: string, dir: 'out' | 'in', amount: number, note: string, account: string, date: string): void
   markFixedExpensePaid(name: string, payment: { account: string; date: string }): void
   addTransfer(from: string, to: string, amount: number, note: string, date: string): void
+  addIncome(account: string, amount: number, note: string, date: string): void
   editRecord(id: string, patch: { amount: number; note: string; account: string; date: string; from?: string; to?: string }): void
   saveEntryRecord(
     id: string,
@@ -220,10 +221,19 @@ export const useApp = create<AppState>()((set, get) => ({
     persist(get())
   },
 
+  addIncome(account, amount, note, date) {
+    validateRecordDate(date)
+    const acct = requireAccount(account)
+    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'income', account: acct, amount, note }
+    set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
+    persist(get())
+  },
+
   editRecord(id, patch) {
     validateRecordDate(patch.date)
-    set((s) => ({
-      records: s.records.map((e): MoneyRecord => {
+    set((s) => {
+      let settings = s.settings
+      const records = s.records.map((e): MoneyRecord => {
         if (e.id !== id || e.kind === 'fixed') return e
         if (e.kind === 'transfer') {
           return {
@@ -236,6 +246,7 @@ export const useApp = create<AppState>()((set, get) => ({
           }
         }
         const acct = requireAccount(patch.account)
+        if (e.kind === 'income') settings = withAccount(settings, acct)
         return {
           ...e,
           amount: patch.amount,
@@ -243,8 +254,9 @@ export const useApp = create<AppState>()((set, get) => ({
           ts: timestampOf(patch.date, new Date(e.ts)),
           account: acct,
         }
-      }),
-    }))
+      })
+      return { records, settings }
+    })
     persist(get())
   },
 

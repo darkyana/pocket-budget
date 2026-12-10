@@ -397,6 +397,15 @@ button:disabled {
   margin: 0 0 var(--space-1);
   display: flex;
   justify-content: space-between;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.day-head-figures {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-left: auto;
 }
 .day-foot {
   display: flex;

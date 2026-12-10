@@ -212,6 +212,11 @@ export function Today() {
           ＋ 记一笔走账（现金/转卡/投资划转）
         </button>
       </div>
+      <div className="block-gap">
+        <button type="button" className="btn2" onClick={() => setEntry({ type: 'income' })}>
+          ＋ 记一笔收入
+        </button>
+      </div>
 
       {entry && <EntrySheet target={entry} onClose={() => setEntry(null)} />}
       {fixedSheet && <FixedExpenseSheet target={fixedSheet} onClose={() => setFixedSheet(null)} />}

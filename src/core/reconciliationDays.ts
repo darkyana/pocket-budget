@@ -1,14 +1,20 @@
 import type { MoneyRecord } from './types'
-import { effectiveRecords } from './derive'
+import { effectiveRecords, groupByDay, incomeTotal } from './derive'
+import { filterRecords, recordMatches } from './recordsFilter'
 import { dayKeyOf } from './time'
 
 export interface ReconciliationDay {
   dayKey: string
   records: MoneyRecord[]
   outflow: number
+  income: number | null
   closing: number | null
   anchor: number | null
   gap: number | null
+}
+
+export interface FeedDay extends ReconciliationDay {
+  reconciled: boolean
 }
 
 type Anchor = { account: string; day: string; amount: number }
@@ -21,6 +27,7 @@ function hitsAccount(record: MoneyRecord, account: string): boolean {
 function signedMovement(record: MoneyRecord, account: string): number {
   if (record.kind === 'routine' || record.kind === 'fixed') return -record.amount
   if (record.kind === 'budget') return record.dir === 'out' ? -record.amount : record.amount
+  if (record.kind === 'income') return record.account === account ? record.amount : 0
   let delta = 0
   if (record.from === account) delta -= record.amount
   if (record.to === account) delta += record.amount
@@ -129,6 +136,30 @@ export function reconciliationDays(
       const anchor = anchorByDay.get(dayKey) ?? null
       const earlierAnchor = sortedAnchors.some(([anchorDay]) => anchorDay < dayKey)
       const gap = anchor !== null && earlierAnchor && closing !== null && anchor !== closing ? anchor - closing : null
-      return { dayKey, records: rows, outflow: outflowOf(rows), closing, anchor, gap }
+      return { dayKey, records: rows, outflow: outflowOf(rows), income: incomeTotal(rows), closing, anchor, gap }
     })
+}
+
+export function feedDays(
+  records: MoneyRecord[],
+  account: string,
+  categories: string[],
+  anchors: Anchor[],
+  dates: { from: string; to: string },
+  today: Date,
+): FeedDay[] {
+  if (account && categories.length === 0) {
+    return reconciliationDays(account, records, anchors, dates, today).map((day) => ({ ...day, reconciled: true }))
+  }
+  const visible = filterRecords(effectiveRecords(records), dates).filter((record) => recordMatches(record, account, categories))
+  return groupByDay(visible).map((group) => ({
+    dayKey: group.dayKey,
+    records: group.records,
+    outflow: group.outflow,
+    income: group.income,
+    closing: null,
+    anchor: null,
+    gap: null,
+    reconciled: false,
+  }))
 }
