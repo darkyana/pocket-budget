@@ -81,9 +81,9 @@ describe('autoDayType / todayDayType 日型推断', () => {
   })
 
   it('日历日型不受当天指定影响', () => {
-    const workdayPin: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-13' }
-    expect(todayDayType(workdayPin, d('2026-10-13'))).toBe('工作日')
-    expect(todayDayType(workdayPin, d('2026-10-14'))).toBe('工作日')
+    const pinnedToHoliday: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-13' }
+    expect(todayDayType(pinnedToHoliday, d('2026-10-13'))).toBe('工作日')
+    expect(todayDayType(pinnedToHoliday, d('2026-10-14'))).toBe('工作日')
 
     const holidayPin: Settings = { ...base, dayType: '工作日', dayTypeSetFor: '2026-10-01' }
     expect(todayDayType(holidayPin, d('2026-10-01'))).toBe('周末日')

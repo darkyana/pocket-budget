@@ -11,6 +11,12 @@ vi.mock('../storage/db', () => ({
 
 import { useApp } from './store'
 
+function expectStillSnapshot(before: PersistedState | undefined) {
+  expect(useApp.getState().settings).toEqual(before?.settings)
+  expect(useApp.getState().records).toEqual(before?.records)
+  expect(storage.saved).toEqual(before)
+}
+
 beforeEach(() => {
   const state = freshState()
   state.settings.dayPlans = { 工作日: [{ name: '宠物粮', expect: 20 }], 周末日: [] }
@@ -187,9 +193,7 @@ describe('configuration names', () => {
       expect(() => useApp.getState().saveRoutine('工作日', 0, { name: '家政服务', expect: 50 }))
         .toThrow('周末日已有「家政服务」，这次改名未生效')
     }
-    expect(useApp.getState().settings).toEqual(before?.settings)
-    expect(useApp.getState().records).toEqual(before?.records)
-    expect(storage.saved).toEqual(before)
+    expectStillSnapshot(before)
   })
 
   it('names every other day type that already has the new routine name', async () => {
@@ -207,9 +211,7 @@ describe('configuration names', () => {
       .toThrow('周末日、示例日已有「家政服务」，这次改名未生效')
     expect(() => useApp.getState().saveRoutine('工作日', 0, { name: '家政服务', expect: 50 }))
       .toThrow('周末日、示例日已有「家政服务」，这次改名未生效')
-    expect(useApp.getState().settings).toEqual(before?.settings)
-    expect(useApp.getState().records).toEqual(before?.records)
-    expect(storage.saved).toEqual(before)
+    expectStillSnapshot(before)
   })
 
   it('rejects conflicting edits repeatedly without merging configurations or histories', () => {
@@ -224,9 +226,7 @@ describe('configuration names', () => {
       expect(() => useApp.getState().saveRoutine('工作日', 1, { name: ' 宠物粮 ', expect: 50 })).toThrow('已存在')
       expect(() => useApp.getState().saveBudget(1, { name: ' 物业费 ', month: 300 })).toThrow('已存在')
     }
-    expect(useApp.getState().settings).toEqual(before?.settings)
-    expect(useApp.getState().records).toEqual(before?.records)
-    expect(storage.saved).toEqual(before)
+    expectStillSnapshot(before)
   })
 
   it('adds a routine name that already exists on another day type', () => {
@@ -286,10 +286,10 @@ describe('configuration names', () => {
     const records = structuredClone(useApp.getState().records)
     useApp.getState().updateSettings((s) => {
       s.dayPlans.工作日.splice(0, 1)
-      s.dayPlans.工作日.push({ name: '外带咖啡', expect: 25 })
+      s.dayPlans.工作日.push({ name: '日用', expect: 25 })
     })
     expect(useApp.getState().settings.dayPlans).toEqual({
-      工作日: [{ name: '外带咖啡', expect: 25 }],
+      工作日: [{ name: '日用', expect: 25 }],
       周末日: [{ name: '咖啡', expect: 30 }],
     })
     expect(useApp.getState().records).toEqual(records)

@@ -21,15 +21,6 @@ function arrayMove<T>(arr: T[], from: number, to: number) {
   arr.splice(to, 0, x)
 }
 
-function routineSaveMessage(dayPlans: Settings['dayPlans'], dayType: string, previousName: string, nextName: string) {
-  const previous = previousName.trim()
-  if (nextName.trim() === previous) return '已保存'
-  const otherHasName = Object.entries(dayPlans).some(([type, buckets]) =>
-    type !== dayType && buckets.some((bucket) => bucket.name.trim() === previous),
-  )
-  return otherHasName ? '已保存，另一日型和历史流水已同步改名' : '已保存，历史流水已同步改名'
-}
-
 function RoutineDaySection({
   dayType,
   buckets,
@@ -132,10 +123,7 @@ export function SettingsPage() {
           toast('类别名和期望金额都要填')
           return
         }
-        const dayPlans = useApp.getState().settings.dayPlans
-        const previousName = dayPlans[dayType]?.[index]?.name ?? bucket.name
-        const message = routineSaveMessage(dayPlans, dayType, previousName, name)
-        saveRoutine(dayType, index, { name, expect })
+        const message = saveRoutine(dayType, index, { name, expect })
         setForm(null)
         toast(message)
       },

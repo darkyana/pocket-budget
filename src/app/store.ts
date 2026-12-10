@@ -58,18 +58,22 @@ function validateNames(previous: { name: string }[], next: { name: string }[], s
   }
 }
 
+function renameCollides(matchingOld: number, alreadyNew: number) {
+  return matchingOld > 0 && alreadyNew + matchingOld > Math.max(1, alreadyNew)
+}
+
 function routineRenameCollisions(dayPlans: Settings['dayPlans'], dayType: string, from: string, to: string) {
   const collisions: string[] = []
   for (const [otherType, buckets] of Object.entries(dayPlans)) {
     if (otherType === dayType) continue
-    let renamed = 0
-    let existing = 0
+    let matchingOld = 0
+    let alreadyNew = 0
     for (const bucket of buckets) {
       const trimmed = bucket.name.trim()
-      if (trimmed === from) renamed += 1
-      else if (trimmed === to) existing += 1
+      if (trimmed === from) matchingOld += 1
+      else if (trimmed === to) alreadyNew += 1
     }
-    if (renamed > 0 && existing + renamed > Math.max(1, existing)) collisions.push(otherType)
+    if (renameCollides(matchingOld, alreadyNew)) collisions.push(otherType)
   }
   return collisions
 }
@@ -123,7 +127,7 @@ interface AppState {
   clearPendingCats(): void
   updateSettings(mutate: (draft: Settings) => void): void
   removeAccount(name: string): void
-  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): void
+  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): string
   saveBudget(index: number, next: Settings['budgets'][number]): void
   clearRecords(): void
   factoryReset(): void
@@ -330,13 +334,18 @@ export const useApp = create<AppState>()((set, get) => ({
     const oldTrimmed = previous.name.trim()
     settings.dayPlans[dayType][index] = { ...next, name }
     validateSettings(s.settings, settings)
+    let message = '已保存'
     if (name !== oldTrimmed) {
       const collisions = routineRenameCollisions(settings.dayPlans, dayType, oldTrimmed, name)
       if (collisions.length > 0) throw new Error(`${collisions.join('、')}已有「${name}」，这次改名未生效`)
+      message = '已保存，历史流水已同步改名'
       for (const [otherType, buckets] of Object.entries(settings.dayPlans)) {
         if (otherType === dayType) continue
         for (const bucket of buckets) {
-          if (bucket.name.trim() === oldTrimmed) bucket.name = name
+          if (bucket.name.trim() === oldTrimmed) {
+            bucket.name = name
+            message = '已保存，另一日型和历史流水已同步改名'
+          }
         }
       }
       validateSettings(s.settings, settings)
@@ -348,6 +357,7 @@ export const useApp = create<AppState>()((set, get) => ({
     }
     set({ settings, records })
     persist(get())
+    return message
   },
 
   saveBudget(index, next) {
