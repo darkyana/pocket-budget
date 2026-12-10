@@ -58,6 +58,26 @@ function validateNames(previous: { name: string }[], next: { name: string }[], s
   }
 }
 
+function renameCollides(matchingOld: number, alreadyNew: number) {
+  return matchingOld > 0 && alreadyNew + matchingOld > Math.max(1, alreadyNew)
+}
+
+function routineRenameCollisions(dayPlans: Settings['dayPlans'], dayType: string, from: string, to: string) {
+  const collisions: string[] = []
+  for (const [otherType, buckets] of Object.entries(dayPlans)) {
+    if (otherType === dayType) continue
+    let matchingOld = 0
+    let alreadyNew = 0
+    for (const bucket of buckets) {
+      const trimmed = bucket.name.trim()
+      if (trimmed === from) matchingOld += 1
+      else if (trimmed === to) alreadyNew += 1
+    }
+    if (renameCollides(matchingOld, alreadyNew)) collisions.push(otherType)
+  }
+  return collisions
+}
+
 function validateSettings(previous: Settings, next: Settings) {
   for (const [dayType, buckets] of Object.entries(next.dayPlans)) {
     if (!Object.hasOwn(previous.dayPlans, dayType) && !['工作日', '周末日'].includes(dayType)) {
@@ -109,7 +129,7 @@ interface AppState {
   removeAccount(name: string): void
   setReconciliationAnchor(account: string, day: string, amount: number): void
   clearReconciliationAnchor(account: string, day: string): void
-  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): void
+  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): string
   saveBudget(index: number, next: Settings['budgets'][number]): void
   clearRecords(): void
   factoryReset(): void
@@ -313,10 +333,33 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!previous) throw new Error('日常不存在')
     const settings = structuredClone(s.settings)
     const name = next.name.trim()
+    const oldTrimmed = previous.name.trim()
     settings.dayPlans[dayType][index] = { ...next, name }
     validateSettings(s.settings, settings)
-    set({ settings, records: renameRecordAnchor(s.records, 'routine', previous.name, name) })
+    let message = '已保存'
+    if (name !== oldTrimmed) {
+      const collisions = routineRenameCollisions(settings.dayPlans, dayType, oldTrimmed, name)
+      if (collisions.length > 0) throw new Error(`${collisions.join('、')}已有「${name}」，这次改名未生效`)
+      message = '已保存，历史流水已同步改名'
+      for (const [otherType, buckets] of Object.entries(settings.dayPlans)) {
+        if (otherType === dayType) continue
+        for (const bucket of buckets) {
+          if (bucket.name.trim() === oldTrimmed) {
+            bucket.name = name
+            message = '已保存，另一日型和历史流水已同步改名'
+          }
+        }
+      }
+      validateSettings(s.settings, settings)
+    }
+    let records = s.records
+    if (name !== oldTrimmed) {
+      records = renameRecordAnchor(records, 'routine', previous.name, name)
+      if (previous.name !== oldTrimmed) records = renameRecordAnchor(records, 'routine', oldTrimmed, name)
+    }
+    set({ settings, records })
     persist(get())
+    return message
   },
 
   saveBudget(index, next) {

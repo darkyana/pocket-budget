@@ -34,15 +34,13 @@ export function autoDayType(now: Date, dayTypes: DayTypeName[]): DayTypeName {
 }
 
 export function todayDayType(settings: Settings, now: Date): DayTypeName {
-  if (settings.dayTypeSetFor === dayKeyOf(now) && settings.dayPlans[settings.dayType]) return settings.dayType
   return autoDayType(now, Object.keys(settings.dayPlans))
 }
 
 export function syncedDayType(settings: Settings, now: Date): Settings {
   const eff = todayDayType(settings, now)
-  const stale = settings.dayTypeSetFor !== undefined && settings.dayTypeSetFor !== dayKeyOf(now)
-  if (settings.dayType === eff && !stale) return settings
-  return { ...settings, dayType: eff, dayTypeSetFor: stale ? undefined : settings.dayTypeSetFor }
+  if (settings.dayType === eff && settings.dayTypeSetFor === undefined) return settings
+  return { ...settings, dayType: eff, dayTypeSetFor: undefined }
 }
 
 export const DEFAULT_ROUTINE_RATIO = 0.6

@@ -81,10 +81,16 @@ describe('autoDayType / todayDayType 日型推断', () => {
     expect(autoDayType(d('2026-10-01'), ['工作日', '周末日'])).toBe('周末日')
   })
 
-  it('当天手动指定优先；跨天自动失效', () => {
-    const s: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-13' }
-    expect(todayDayType(s, d('2026-10-13'))).toBe('假期日')
-    expect(todayDayType(s, d('2026-10-14'))).toBe('工作日')
+  it('日历日型不受当天指定影响', () => {
+    const pinnedToHoliday: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-13' }
+    expect(todayDayType(pinnedToHoliday, d('2026-10-13'))).toBe('工作日')
+    expect(todayDayType(pinnedToHoliday, d('2026-10-14'))).toBe('工作日')
+
+    const holidayPin: Settings = { ...base, dayType: '工作日', dayTypeSetFor: '2026-10-01' }
+    expect(todayDayType(holidayPin, d('2026-10-01'))).toBe('周末日')
+
+    const adjustedPin: Settings = { ...base, dayType: '周末日', dayTypeSetFor: '2026-10-10' }
+    expect(todayDayType(adjustedPin, d('2026-10-10'))).toBe('工作日')
   })
 
   it('指定的日型已不存在时回自动', () => {
@@ -96,6 +102,20 @@ describe('autoDayType / todayDayType 日型推断', () => {
 describe('syncedDayType 启动对齐', () => {
   it('过期指定被清掉，dayType 对齐到自动值', () => {
     const s: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-12' }
+    const out = syncedDayType(s, d('2026-10-13'))
+    expect(out.dayType).toBe('工作日')
+    expect(out.dayTypeSetFor).toBeUndefined()
+  })
+
+  it('当天指定在对齐时被清掉', () => {
+    const s: Settings = { ...base, dayType: '假期日', dayTypeSetFor: '2026-10-13' }
+    const out = syncedDayType(s, d('2026-10-13'))
+    expect(out.dayType).toBe('工作日')
+    expect(out.dayTypeSetFor).toBeUndefined()
+  })
+
+  it('日型已对齐时仍清掉当天指定', () => {
+    const s: Settings = { ...base, dayType: '工作日', dayTypeSetFor: '2026-10-13' }
     const out = syncedDayType(s, d('2026-10-13'))
     expect(out.dayType).toBe('工作日')
     expect(out.dayTypeSetFor).toBeUndefined()

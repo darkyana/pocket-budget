@@ -6,7 +6,7 @@ import { useLongPress } from '../components/dragSort'
 import { EntrySheet, type EntryTarget } from '../components/EntrySheet'
 import { FixedExpenseSheet, type FixedTarget } from '../components/FixedExpenseSheet'
 import { money, moneyExact, todayHeadline } from '../format'
-import { remainBar, statusColor } from '../statusColor'
+import { leftStatus, remainBar, statusColor } from '../statusColor'
 
 export function Today() {
   const settings = useApp((s) => s.settings)
