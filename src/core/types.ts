@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 export type DayTypeName = string
 
@@ -20,6 +20,12 @@ export interface FixedExpense {
   cycle?: ExpenseCycle
 }
 
+export interface ReconciliationAnchor {
+  account: string
+  day: string
+  amount: number
+}
+
 export interface Settings {
   dayType: DayTypeName
   dayTypeSetFor?: string
@@ -28,6 +34,7 @@ export interface Settings {
   budgets: Budget[]
   fixedExpenses: FixedExpense[]
   accounts: string[]
+  anchors: ReconciliationAnchor[]
   lastAccount?: string
   lastTransferTo?: string
 }

@@ -33,6 +33,7 @@ const settings: Settings = {
       { name: '域名', amount: 600, cycle: 'yearly' },
     ],
     accounts: ['现金'],
+    anchors: [],
 }
 
 const NOW = new Date(2026, 9, 11, 20, 0)
@@ -59,6 +60,7 @@ const paceSettings: Settings = {
   budgets: [],
   fixedExpenses: [],
   accounts: [],
+  anchors: [],
 }
 
 describe('routineToday', () => {
@@ -468,6 +470,7 @@ describe('monthQuickCalc 本月速算', () => {
       { name: '域名', amount: 600, cycle: 'yearly' },
     ],
     accounts: [],
+    anchors: [],
   }
 
   it('2026-10：18 工作日 + 13 休息日；日常按实际比率折算（缺省 60%）', () => {
