@@ -58,6 +58,22 @@ function validateNames(previous: { name: string }[], next: { name: string }[], s
   }
 }
 
+function routineRenameCollisions(dayPlans: Settings['dayPlans'], dayType: string, from: string, to: string) {
+  const collisions: string[] = []
+  for (const [otherType, buckets] of Object.entries(dayPlans)) {
+    if (otherType === dayType) continue
+    let renamed = 0
+    let existing = 0
+    for (const bucket of buckets) {
+      const trimmed = bucket.name.trim()
+      if (trimmed === from) renamed += 1
+      else if (trimmed === to) existing += 1
+    }
+    if (renamed > 0 && existing + renamed > Math.max(1, existing)) collisions.push(otherType)
+  }
+  return collisions
+}
+
 function validateSettings(previous: Settings, next: Settings) {
   for (const [dayType, buckets] of Object.entries(next.dayPlans)) {
     if (!Object.hasOwn(previous.dayPlans, dayType) && !['工作日', '周末日'].includes(dayType)) {
@@ -311,9 +327,26 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!previous) throw new Error('日常不存在')
     const settings = structuredClone(s.settings)
     const name = next.name.trim()
+    const oldTrimmed = previous.name.trim()
     settings.dayPlans[dayType][index] = { ...next, name }
     validateSettings(s.settings, settings)
-    set({ settings, records: renameRecordAnchor(s.records, 'routine', previous.name, name) })
+    if (name !== oldTrimmed) {
+      const collisions = routineRenameCollisions(settings.dayPlans, dayType, oldTrimmed, name)
+      if (collisions.length > 0) throw new Error(`${collisions.join('、')}已有「${name}」，这次改名未生效`)
+      for (const [otherType, buckets] of Object.entries(settings.dayPlans)) {
+        if (otherType === dayType) continue
+        for (const bucket of buckets) {
+          if (bucket.name.trim() === oldTrimmed) bucket.name = name
+        }
+      }
+      validateSettings(s.settings, settings)
+    }
+    let records = s.records
+    if (name !== oldTrimmed) {
+      records = renameRecordAnchor(records, 'routine', previous.name, name)
+      if (previous.name !== oldTrimmed) records = renameRecordAnchor(records, 'routine', oldTrimmed, name)
+    }
+    set({ settings, records })
     persist(get())
   },
 
