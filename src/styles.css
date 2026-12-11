@@ -150,6 +150,10 @@ h1 {
   box-shadow: var(--shadow-sm);
 }
 
+.gap-notice .link {
+  font-size: inherit;
+}
+
 .row {
   display: flex;
   justify-content: space-between;

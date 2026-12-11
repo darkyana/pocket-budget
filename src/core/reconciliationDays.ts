@@ -140,6 +140,15 @@ export function reconciliationDays(
     })
 }
 
+export function latestGapDay(days: ReadonlyArray<Pick<ReconciliationDay, 'dayKey' | 'gap'>>): string | null {
+  let latest: string | null = null
+  for (const day of days) {
+    if (day.gap === null) continue
+    if (latest === null || day.dayKey > latest) latest = day.dayKey
+  }
+  return latest
+}
+
 export function feedDays(
   records: MoneyRecord[],
   account: string,

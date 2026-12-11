@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MoneyRecord } from './types'
 import { groupByDay } from './derive'
-import { feedDays, reconciliationDays, type ReconciliationDay } from './reconciliationDays'
+import { feedDays, latestGapDay, reconciliationDays, type ReconciliationDay } from './reconciliationDays'
 
 const open = { from: '', to: '' }
 const at = (year: number, month: number, day: number, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
@@ -432,5 +432,45 @@ describe('reconciliation days', () => {
     expect(all.find((day) => day.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['pay', 'meals', 'other', 'early'])
     expect(all.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ outflow: 30, income: 5999, closing: null, reconciled: false })
     expect(all.find((day) => day.dayKey === '2026-12-03')).toMatchObject({ income: null, outflow: 0, closing: null })
+  })
+})
+
+describe('latest gap day', () => {
+  const today = new Date(2026, 11, 6, 18)
+  const spent = routine('spent', 100, at(2026, 12, 2, 9))
+  const anchors = [on('2026-12-01', 5000), on('2026-12-03', 4000), on('2026-12-04', 3000)]
+
+  it('returns the latest day key among several gap days, including after the feed is reordered', () => {
+    const days = feedDays([spent], '储蓄卡', [], anchors, open, today)
+    expect(latestGapDay(days)).toBe('2026-12-04')
+    expect(latestGapDay([...days].reverse())).toBe('2026-12-04')
+  })
+
+  it('returns the new latest day key after a later gap is cleared', () => {
+    const cleared = anchors.filter((anchor) => anchor.day !== '2026-12-04')
+    const days = feedDays([spent], '储蓄卡', [], cleared, open, today)
+    expect(latestGapDay(days)).toBe('2026-12-03')
+  })
+
+  it('returns nothing when the feed has no gap', () => {
+    const days = feedDays([spent], '储蓄卡', [], [on('2026-12-01', 5000)], open, today)
+    expect(latestGapDay(days)).toBeNull()
+  })
+
+  it('returns nothing when a date range leaves the gap outside the feed', () => {
+    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-05', to: '2026-12-06' }, today)
+    expect(latestGapDay(days)).toBeNull()
+  })
+
+  it('returns the in-range gap day when an earlier anchor sits outside the date range', () => {
+    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-04', to: '2026-12-06' }, today)
+    expect(latestGapDay(days)).toBe('2026-12-04')
+  })
+
+  it('returns nothing for a category-filtered feed and an all-accounts feed', () => {
+    const byCategory = feedDays([spent], '储蓄卡', ['routine:宠物粮'], anchors, open, today)
+    const allAccounts = feedDays([spent], '', [], anchors, open, today)
+    expect(latestGapDay(byCategory)).toBeNull()
+    expect(latestGapDay(allAccounts)).toBeNull()
   })
 })
