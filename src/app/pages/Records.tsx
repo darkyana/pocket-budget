@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
 import { filterRecords, recordMatches } from '../../core/recordsFilter'
 import { dayLabel, effectiveRecords } from '../../core/derive'
-import { feedDays, type ReconciliationDay } from '../../core/reconciliationDays'
+import { feedDays, latestGapDay, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
 import { FixedExpenseSheet } from '../components/FixedExpenseSheet'
@@ -31,6 +31,19 @@ function describe(e: MoneyRecord): { label: string; amount: string } {
     case 'income':
       return { label: `收入 · ${e.account}`, amount: moneyExact(e.amount) }
   }
+}
+
+function scrollReconciliationGapIntoView(dayKey: string) {
+  const scroller = document.querySelector('.phone')
+  const row = document.getElementById(`reconciliation-gap-${dayKey}`)
+  if (!(scroller instanceof HTMLElement) || !row) return
+  const head = scroller.querySelector('.page-head')
+  const place = () => {
+    const clearance = head instanceof HTMLElement ? head.getBoundingClientRect().bottom : scroller.getBoundingClientRect().top
+    scroller.scrollTop += row.getBoundingClientRect().top - clearance
+  }
+  place()
+  place()
 }
 
 function amountClass(e: MoneyRecord): string {
@@ -104,7 +117,7 @@ function ReconciliationFooter({ account, day }: { account: string; day: Reconcil
         </div>
       )}
       {day.gap !== null && (
-        <div className="day-foot-row">
+        <div className="day-foot-row" id={`reconciliation-gap-${day.dayKey}`}>
           <span>对账差额</span>
           <span className="day-foot-figure day-foot-gap">{moneyExact(day.gap)}</span>
         </div>
@@ -193,6 +206,11 @@ export function Records() {
 
   const now = new Date()
   const days = feedDays(storedRecords, accountFilter, catFilter, settings.anchors, { from: fromDate, to: toDate }, now)
+  const gapDay = latestGapDay(days)
+  const jumpToGap = () => {
+    const dayKey = latestGapDay(days)
+    if (dayKey) scrollReconciliationGapIntoView(dayKey)
+  }
 
   const routineCategories = [
     ...new Set([
@@ -241,6 +259,11 @@ export function Records() {
           </button>
         </div>
       </div>
+      {gapDay !== null && (
+        <div className="card gap-notice">
+          有对账差额。<button type="button" className="link" onClick={jumpToGap}>立即跳转</button>。
+        </div>
+      )}
       {days.length > 0 ? (
         days.map((day) => (
           <div className="card" key={`${accountFilter}:${day.dayKey}`}>
