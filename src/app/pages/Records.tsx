@@ -38,12 +38,8 @@ function scrollReconciliationGapIntoView(dayKey: string) {
   const row = document.getElementById(`reconciliation-gap-${dayKey}`)
   if (!(scroller instanceof HTMLElement) || !row) return
   const head = scroller.querySelector('.page-head')
-  const place = () => {
-    const clearance = head instanceof HTMLElement ? head.getBoundingClientRect().bottom : scroller.getBoundingClientRect().top
-    scroller.scrollTop += row.getBoundingClientRect().top - clearance
-  }
-  place()
-  place()
+  const clearance = head instanceof HTMLElement ? head.getBoundingClientRect().bottom : scroller.getBoundingClientRect().top
+  scroller.scrollTop += row.getBoundingClientRect().top - clearance
 }
 
 function amountClass(e: MoneyRecord): string {
