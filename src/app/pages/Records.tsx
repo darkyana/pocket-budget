@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
 import { filterRecords, recordMatches } from '../../core/recordsFilter'
 import { dayLabel, effectiveRecords } from '../../core/derive'
-import { feedDays, latestGapDay, type ReconciliationDay } from '../../core/reconciliationDays'
+import { feedDays, footerLabels, gapNotice, latestGapDay, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
 import { FixedExpenseSheet } from '../components/FixedExpenseSheet'
@@ -12,6 +12,7 @@ import { DateFilterSheet } from '../components/DateFilterSheet'
 import { CategoryFilterSheet } from '../components/CategoryFilterSheet'
 import { moneyExact } from '../format'
 import { keepSignedDecimal, toggleAmountSign } from '../reconciliationAmount'
+import { readReconciliationView, writeReconciliationView } from '../reconciliationView'
 
 function describe(e: MoneyRecord): { label: string; amount: string } {
   switch (e.kind) {
@@ -99,28 +100,33 @@ function ReconciliationFooter({ account, day }: { account: string; day: Reconcil
     setDraft(null)
   }
 
+  const labels = footerLabels(day)
+  const closing = day.closing
+  const anchor = day.anchor
+  const gap = day.gap
+
   return (
     <footer className="day-foot">
-      {day.closing !== null && (
+      {labels.includes('日终余额') && closing !== null && (
         <div className="day-foot-row">
           <span>日终余额</span>
-          <span className="day-foot-figure">{moneyExact(day.closing)}</span>
+          <span className="day-foot-figure">{moneyExact(closing)}</span>
         </div>
       )}
-      {day.anchor !== null && (
+      {labels.includes('对账锚点') && anchor !== null && (
         <div className="day-foot-row">
           <span>对账锚点</span>
-          <span className="day-foot-figure">{moneyExact(day.anchor)}</span>
+          <span className="day-foot-figure">{moneyExact(anchor)}</span>
         </div>
       )}
-      {day.gap !== null && (
+      {labels.includes('对账差额') && gap !== null && (
         <div className="day-foot-row" id={`reconciliation-gap-${day.dayKey}`}>
           <span>对账差额</span>
-          <span className="day-foot-figure day-foot-gap">{moneyExact(day.gap)}</span>
+          <span className="day-foot-figure day-foot-gap">{moneyExact(gap)}</span>
         </div>
       )}
       {draft === null ? (
-        day.anchor === null ? (
+        labels.includes('记下日终余额') ? (
           <button type="button" className="link" onClick={() => setDraft('')}>
             记下日终余额
           </button>
@@ -187,6 +193,7 @@ export function Records() {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [catFilter, setCatFilter] = useState<string[]>([])
+  const [reconciliationChoice, setReconciliationChoice] = useState<Record<string, boolean>>(readReconciliationView)
   const hasFilter = !!accountFilter || !!fromDate || !!toDate || catFilter.length > 0
   const [filterSheet, setFilterSheet] = useState<'account' | 'date' | 'cat' | null>(null)
 
@@ -215,8 +222,10 @@ export function Records() {
   const filtered = dateFiltered.filter((e) => recordMatches(e, accountFilter, catFilter))
 
   const now = new Date()
-  const days = feedDays(storedRecords, accountFilter, catFilter, settings.anchors, { from: fromDate, to: toDate }, now)
-  const gapDay = latestGapDay(days)
+  const remembered = accountFilter !== '' && reconciliationChoice[accountFilter] === true
+  const showReconciliationControl = accountFilter !== '' && catFilter.length === 0
+  const days = feedDays(storedRecords, accountFilter, catFilter, settings.anchors, { from: fromDate, to: toDate }, now, remembered)
+  const notice = gapNotice(days)
   const jumpToGap = () => {
     const dayKey = latestGapDay(days)
     if (dayKey) scrollReconciliationGapIntoView(dayKey)
@@ -246,7 +255,23 @@ export function Records() {
   return (
     <>
       <div className="page-head">
-        <h1>流水</h1>
+        <div className="records-head">
+          <h1>流水</h1>
+          {showReconciliationControl ? (
+            <button
+              type="button"
+              className={`btn2 nowrap ${remembered ? 'on' : ''}`}
+              aria-pressed={remembered}
+              onClick={() => {
+                const next = !remembered
+                setReconciliationChoice((current) => ({ ...current, [accountFilter]: next }))
+                writeReconciliationView(accountFilter, next)
+              }}
+            >
+              启用对账视图
+            </button>
+          ) : null}
+        </div>
         <div className="sub">
           {hasFilter ? `筛选中 · ${filtered.length}/${records.length} 笔` : `本机记录的全部流水 · ${records.length} 笔`}
           {' · '}
@@ -269,7 +294,7 @@ export function Records() {
           </button>
         </div>
       </div>
-      {gapDay !== null && (
+      {notice !== null && (
         <div className="card gap-notice">
           有对账差额。<button type="button" className="link" onClick={jumpToGap}>立即跳转</button>。
         </div>
