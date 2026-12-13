@@ -447,10 +447,36 @@ button:disabled {
   align-items: center;
   gap: var(--space-2);
 }
-.day-foot-form .field {
+.day-foot-amount {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  overflow: hidden;
+}
+.day-foot-amount:focus-within {
+  border-color: var(--accent);
+}
+.day-foot-sign {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-title);
+  background: var(--chip);
+}
+.day-foot-sign.on {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+}
+.day-foot-amount .field {
   flex: 1;
   min-width: 0;
   width: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   padding: var(--space-1) var(--space-2);
   font-size: var(--font-caption);
 }

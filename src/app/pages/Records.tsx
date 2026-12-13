@@ -11,6 +11,7 @@ import { Sheet } from '../components/Sheet'
 import { DateFilterSheet } from '../components/DateFilterSheet'
 import { CategoryFilterSheet } from '../components/CategoryFilterSheet'
 import { moneyExact } from '../format'
+import { keepSignedDecimal, toggleAmountSign } from '../reconciliationAmount'
 
 function describe(e: MoneyRecord): { label: string; amount: string } {
   switch (e.kind) {
@@ -141,15 +142,28 @@ function ReconciliationFooter({ account, day }: { account: string; day: Reconcil
             save()
           }}
         >
-          <input
-            className="field"
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            value={draft}
-            aria-label={day.anchor === null ? '日终余额' : '对账锚点'}
-            onChange={(event) => setDraft(event.target.value)}
-          />
+          <div className="day-foot-amount">
+            <button
+              type="button"
+              className={draft.startsWith('-') ? 'day-foot-sign on' : 'day-foot-sign'}
+              aria-label="负号"
+              aria-pressed={draft.startsWith('-')}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setDraft((value) => toggleAmountSign(value ?? ''))}
+            >
+              −
+            </button>
+            <input
+              className="field"
+              type="text"
+              inputMode="decimal"
+              enterKeyHint="done"
+              autoComplete="off"
+              value={draft}
+              aria-label={day.anchor === null ? '日终余额' : '对账锚点'}
+              onChange={(event) => setDraft(keepSignedDecimal(event.target.value))}
+            />
+          </div>
           <button type="submit" className="link">
             保存
           </button>
