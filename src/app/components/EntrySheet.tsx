@@ -7,6 +7,7 @@ import { AccountPicker } from './AccountPicker'
 import { useApp } from '../store'
 import { useToast } from '../toast'
 import { dayKeyOf } from '../../core/time'
+import { roundMoney } from '../../core/derive'
 import { money } from '../format'
 import type { MoneyRecord } from '../../core/types'
 
@@ -69,7 +70,8 @@ export function EntrySheet({
   const [date, setDate] = useState(() => dayKeyOf(existing ? existing.ts : new Date()))
   const [again, setAgain] = useState(false)
 
-  const amountNum = Number.parseFloat(amount)
+  const parsedAmount = Number.parseFloat(amount)
+  const amountNum = Number.isFinite(parsedAmount) ? roundMoney(parsedAmount) : Number.NaN
   const amountOk = Number.isFinite(amountNum) && amountNum > 0
   const transferOk = amountOk && from.trim() !== '' && to.trim() !== '' && from.trim() !== to.trim()
   const formKind: EntryKind =

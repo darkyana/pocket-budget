@@ -10,7 +10,10 @@ import {
   retroMonthRange,
   retroStats,
   routinePace,
+  cmpMoney,
+  scaleMoney,
   statusOfRatio,
+  subMoney,
   weekdayOf,
   type DayRetro,
   type DayStatus,
@@ -26,7 +29,7 @@ import type { BudgetView } from '../../core/derive'
 
 const statusText = (s: DayStatus) => (s === 'over' ? '超' : s === 'warn' ? '贴近' : '省')
 const ratioText = (r: number) => (Number.isFinite(r) ? `${Math.round(r * 100)}%` : '超支')
-const diffText = (d: DayRetro) => (d.spent > d.expect ? `超 ${money(d.spent - d.expect)}` : `省 ${money(d.expect - d.spent)}`)
+const diffText = (d: DayRetro) => (cmpMoney(d.spent, d.expect) > 0 ? `超 ${money(subMoney(d.spent, d.expect))}` : `省 ${money(subMoney(d.expect, d.spent))}`)
 
 const CAL_WEEK = ['一', '二', '三', '四', '五', '六', '日']
 
@@ -262,7 +265,7 @@ export function QuickRetro() {
           <b>节奏透视</b>
         </div>
         {[stats.workAvg, stats.restAvg].filter((g): g is GroupAvg => !!g).map((g) => {
-          const remain = g.expect - g.spent
+          const remain = subMoney(g.expect, g.spent)
           return (
           <div key={g.label} className="block-gap">
             <div className="row">
@@ -270,7 +273,7 @@ export function QuickRetro() {
                 {g.label}平均 <span className="muted">· {g.days} 天</span>
               </span>
               <span className="small muted">
-                {money(g.spent / g.days)} / {money(g.expect / g.days)} · {ratioText(g.ratio)}
+                {money(scaleMoney(g.spent, 1 / g.days))} / {money(scaleMoney(g.expect, 1 / g.days))} · {ratioText(g.ratio)}
               </span>
             </div>
             <div className="bar">
@@ -295,7 +298,7 @@ export function QuickRetro() {
           </div>
           {views.map((p) => {
             const ratio = p.monthSpent / p.month
-            const remain = p.month - p.monthSpent
+            const remain = subMoney(p.month, p.monthSpent)
             return (
               <button
                 type="button"
@@ -335,12 +338,12 @@ export function QuickRetro() {
             </b>
           </div>
           <div className="bar">
-            <i style={remainBar(detail.expect - detail.spent, detail.expect)} />
+            <i style={remainBar(subMoney(detail.expect, detail.spent), detail.expect)} />
           </div>
           <div className="small block-gap" style={{ color: statusColor(detail.status) }}>
-            {detail.spent > detail.expect
-              ? `超 ${money(detail.spent - detail.expect)}`
-              : `省 ${money(detail.expect - detail.spent)}`}
+            {cmpMoney(detail.spent, detail.expect) > 0
+              ? `超 ${money(subMoney(detail.spent, detail.expect))}`
+              : `省 ${money(subMoney(detail.expect, detail.spent))}`}
           </div>
           <div className="block-gap">
             {detail.entries.length > 0 ? (
@@ -365,7 +368,7 @@ export function QuickRetro() {
             const entries = budgetMonthEntries(records, budgetDetail.name, month)
             const ratio = budgetDetail.monthSpent / budgetDetail.month
             const st = statusOfRatio(ratio)
-            const remain = budgetDetail.month - budgetDetail.monthSpent
+            const remain = subMoney(budgetDetail.month, budgetDetail.monthSpent)
             return (
               <>
                 <div className="row-block">
@@ -381,9 +384,9 @@ export function QuickRetro() {
                   <i style={remainBar(remain, budgetDetail.month)} />
                 </div>
                 <div className="small block-gap" style={{ color: statusColor(st) }}>
-                  {budgetDetail.monthSpent > budgetDetail.month
-                    ? `超 ${money(budgetDetail.monthSpent - budgetDetail.month)}`
-                    : `还剩 ${money(budgetDetail.month - budgetDetail.monthSpent)}`}
+                  {cmpMoney(budgetDetail.monthSpent, budgetDetail.month) > 0
+                    ? `超 ${money(subMoney(budgetDetail.monthSpent, budgetDetail.month))}`
+                    : `还剩 ${money(subMoney(budgetDetail.month, budgetDetail.monthSpent))}`}
                 </div>
                 <div className="block-gap">
                   {entries.length > 0 ? (

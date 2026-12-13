@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { SCHEMA_VERSION, type ExpenseCycle, type MoneyRecord, type PersistedState, type Settings } from '../core/types'
-import { effectiveRecords, expensePeriodKey, renameRecordAnchor, syncedDayType, withAccount } from '../core/derive'
+import { effectiveRecords, expensePeriodKey, renameRecordAnchor, roundMoney, sameMoney, syncedDayType, withAccount } from '../core/derive'
 import { timestampOf, validateRecordDate } from '../core/time'
 import { freshState } from '../storage/migrate'
 import { loadState, requestPersistence, saveState } from '../storage/db'
@@ -161,7 +161,7 @@ export const useApp = create<AppState>()((set, get) => ({
       ts: timestampOf(date),
       kind: 'routine',
       category,
-      amount,
+      amount: roundMoney(amount),
       note,
       account: acct,
     }
@@ -178,7 +178,7 @@ export const useApp = create<AppState>()((set, get) => ({
       kind: 'budget',
       budget,
       dir,
-      amount,
+      amount: roundMoney(amount),
       note,
       account: acct,
     }
@@ -199,7 +199,7 @@ export const useApp = create<AppState>()((set, get) => ({
       ts,
       kind: 'fixed',
       item: name,
-      amount: c.amount,
+      amount: roundMoney(c.amount),
       periodKey,
       paid: true,
       account: acct,
@@ -213,7 +213,7 @@ export const useApp = create<AppState>()((set, get) => ({
 
   addTransfer(from, to, amount, note, date) {
     validateRecordDate(date)
-    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'transfer', from, to, amount, note }
+    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'transfer', from, to, amount: roundMoney(amount), note }
     set((s) => ({
       records: [...s.records, e],
       settings: withTransferTo(withUsedAccount(withAccount(s.settings, to), from), to),
@@ -224,7 +224,7 @@ export const useApp = create<AppState>()((set, get) => ({
   addIncome(account, amount, note, date) {
     validateRecordDate(date)
     const acct = requireAccount(account)
-    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'income', account: acct, amount, note }
+    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'income', account: acct, amount: roundMoney(amount), note }
     set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
     persist(get())
   },
@@ -238,7 +238,7 @@ export const useApp = create<AppState>()((set, get) => ({
         if (e.kind === 'transfer') {
           return {
             ...e,
-            amount: patch.amount,
+            amount: roundMoney(patch.amount),
             note: patch.note,
             ts: timestampOf(patch.date, new Date(e.ts)),
             from: patch.from?.trim() ?? e.from,
@@ -249,7 +249,7 @@ export const useApp = create<AppState>()((set, get) => ({
         if (e.kind === 'income') settings = withAccount(settings, acct)
         return {
           ...e,
-          amount: patch.amount,
+          amount: roundMoney(patch.amount),
           note: patch.note,
           ts: timestampOf(patch.date, new Date(e.ts)),
           account: acct,
@@ -268,8 +268,8 @@ export const useApp = create<AppState>()((set, get) => ({
         if (e.id !== id || (e.kind !== 'routine' && e.kind !== 'budget')) return e
         const ts = timestampOf(next.date, new Date(e.ts))
         return next.kind === 'routine'
-          ? { id: e.id, ts, kind: 'routine', category: next.category ?? '', amount: next.amount, note: next.note, account: acct }
-          : { id: e.id, ts, kind: 'budget', budget: next.budget ?? '', dir: next.dir, amount: next.amount, note: next.note, account: acct }
+          ? { id: e.id, ts, kind: 'routine', category: next.category ?? '', amount: roundMoney(next.amount), note: next.note, account: acct }
+          : { id: e.id, ts, kind: 'budget', budget: next.budget ?? '', dir: next.dir, amount: roundMoney(next.amount), note: next.note, account: acct }
       }),
     }))
     persist(get())
@@ -305,7 +305,8 @@ export const useApp = create<AppState>()((set, get) => ({
 
   renameAnchor(kind, from, to) {
     set((s) => {
-      const amount = kind === 'fixed' ? s.settings.fixedExpenses.find((e) => e.name === to)?.amount : undefined
+      const found = kind === 'fixed' ? s.settings.fixedExpenses.find((e) => e.name === to)?.amount : undefined
+      const amount = found === undefined ? undefined : roundMoney(found)
       const records = renameRecordAnchor(s.records, kind, from, to).map((e) =>
         amount !== undefined && e.kind === 'fixed' && e.item === to && e.paid ? { ...e, amount } : e)
       return { records }
@@ -346,7 +347,7 @@ export const useApp = create<AppState>()((set, get) => ({
     const settings = structuredClone(s.settings)
     const name = next.name.trim()
     const oldTrimmed = previous.name.trim()
-    settings.dayPlans[dayType][index] = { ...next, name }
+    settings.dayPlans[dayType][index] = { ...next, name, expect: roundMoney(next.expect) }
     validateSettings(s.settings, settings)
     let message = '已保存'
     if (name !== oldTrimmed) {
@@ -380,7 +381,7 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!previous) throw new Error('预算不存在')
     const settings = structuredClone(s.settings)
     const name = next.name.trim()
-    settings.budgets[index] = { ...next, name }
+    settings.budgets[index] = { ...next, name, month: roundMoney(next.month) }
     validateSettings(s.settings, settings)
     set({ settings, records: renameRecordAnchor(s.records, 'budget', previous.name, name) })
     persist(get())
@@ -390,9 +391,14 @@ export const useApp = create<AppState>()((set, get) => ({
     set((s) => {
       const draft = structuredClone(s.settings)
       mutate(draft)
+      for (const buckets of Object.values(draft.dayPlans)) {
+        for (const bucket of buckets) bucket.expect = roundMoney(bucket.expect)
+      }
+      for (const budget of draft.budgets) budget.month = roundMoney(budget.month)
+      for (const item of draft.fixedExpenses) item.amount = roundMoney(item.amount)
       validateSettings(s.settings, draft)
       const changedAmounts = new Map(draft.fixedExpenses
-        .filter((item) => s.settings.fixedExpenses.some((old) => old.name === item.name && old.amount !== item.amount))
+        .filter((item) => s.settings.fixedExpenses.some((old) => old.name === item.name && !sameMoney(old.amount, item.amount)))
         .map((item) => [item.name, item.amount]))
       const records = s.records.map((e) => e.kind === 'fixed' && e.paid && changedAmounts.has(e.item)
         ? { ...e, amount: changedAmounts.get(e.item)! }
@@ -427,7 +433,7 @@ export const useApp = create<AppState>()((set, get) => ({
     const s = get()
     const anchors = s.settings.anchors.slice()
     const index = anchors.findIndex((a) => a.account === account && a.day === day)
-    const next = { account, day, amount }
+    const next = { account, day, amount: roundMoney(amount) }
     if (index >= 0) anchors[index] = next
     else anchors.push(next)
     set({ settings: { ...s.settings, anchors } })

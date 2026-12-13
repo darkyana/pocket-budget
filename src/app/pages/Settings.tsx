@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { monthQuickCalc, DEFAULT_ROUTINE_RATIO } from '../../core/derive'
+import { monthQuickCalc, DEFAULT_ROUTINE_RATIO, roundMoney, scaleMoney } from '../../core/derive'
 import type { Settings } from '../../core/types'
 import { useDragSort } from '../components/dragSort'
 import { Sheet } from '../components/Sheet'
@@ -102,8 +102,10 @@ export function SettingsPage() {
   )
 
   const num = (v: string | undefined): number | null => {
-    const n = Number.parseFloat(v ?? '')
-    return Number.isFinite(n) && n > 0 ? n : null
+    const parsed = Number.parseFloat(v ?? '')
+    if (!Number.isFinite(parsed)) return null
+    const n = roundMoney(parsed)
+    return n > 0 ? n : null
   }
 
   function editBucket(dayType: string, index: number) {
@@ -379,7 +381,7 @@ export function SettingsPage() {
                 >
                   {p.name}{' '}
                   <span className="small muted">
-                    月 {money(p.month)} · 周 {money(p.month / 4)}（自动）
+                    月 {money(p.month)} · 周 {money(scaleMoney(p.month, 1 / 4))}（自动）
                   </span>
                 </button>
                 <ConfirmButton

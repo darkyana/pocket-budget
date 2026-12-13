@@ -213,6 +213,41 @@ describe('reconciliation days', () => {
     ])
   })
 
+  it('treats a fen-equal difference as no 对账差额, and still subtracts when the fen amounts differ', () => {
+    const income = (id: string, amount: number, ts: number): MoneyRecord => ({
+      id,
+      ts,
+      kind: 'income',
+      account: '储蓄卡',
+      amount,
+      note: '',
+    })
+    const today = new Date(2026, 11, 2, 18)
+    const arrived = [income('a', 0.1, at(2026, 12, 2, 9)), income('b', 0.2, at(2026, 12, 2, 10))]
+    expect(0.1 + 0.2).not.toBe(0.3)
+    const matched = reconciliationDays('储蓄卡', arrived, [on('2026-12-01', 0), on('2026-12-02', 0.3)], open, today)
+    expect(matched.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ closing: 0.3, anchor: 0.3, income: 0.3, gap: null })
+    expect(gapNotice(matched)).toBeNull()
+
+    const dust = reconciliationDays('储蓄卡', arrived, [on('2026-12-01', 0), on('2026-12-02', 0.304)], open, today)
+    expect(dust.find((day) => day.dayKey === '2026-12-02')?.gap).toBeNull()
+
+    const real = reconciliationDays('储蓄卡', arrived, [on('2026-12-01', 0), on('2026-12-02', 0.31)], open, today)
+    expect(real.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ closing: 0.3, anchor: 0.31, gap: 0.01 })
+    expect(gapNotice(real)).toBe('有对账差额。立即跳转')
+
+    const short = reconciliationDays('储蓄卡', arrived, [on('2026-12-01', 0), on('2026-12-02', 0.2)], open, today)
+    expect(short.find((day) => day.dayKey === '2026-12-02')?.gap).toBe(-0.1)
+
+    const spent = [routine('a', 0.1, at(2026, 12, 2, 9)), routine('b', 0.1, at(2026, 12, 2, 10)), routine('c', 0.1, at(2026, 12, 2, 11))]
+    expect(0.1 + 0.1 + 0.1).not.toBe(0.3)
+    const walked = reconciliationDays('储蓄卡', spent, [on('2026-12-01', 1), on('2026-12-02', 0.7)], open, today)
+    expect(walked.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ outflow: 0.3, closing: 0.7, anchor: 0.7, gap: null })
+
+    const firstOnly = reconciliationDays('储蓄卡', arrived, [on('2026-12-02', 1)], open, today)
+    expect(firstOnly.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ closing: 1, anchor: 1, gap: null })
+  })
+
   it('keeps the last anchor when the same account is anchored twice on one day', () => {
     const anchors = [on('2026-12-01', 8000), on('2026-12-01', 5, '现金'), on('2026-12-01', 7900)]
     expect(reconciliationDays('储蓄卡', [], anchors, open, new Date(2026, 11, 1, 12))).toEqual([

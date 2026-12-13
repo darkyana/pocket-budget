@@ -54,6 +54,19 @@ describe('对账锚点', () => {
     expect(saved.records).toEqual(records)
   })
 
+  it('写入的金额收到分', () => {
+    useApp.getState().addIncome('储蓄卡', 0.1 + 0.2, '', '2026-12-01')
+    expect(useApp.getState().records.at(-1)?.amount).toBe(0.3)
+    useApp.getState().setReconciliationAnchor('储蓄卡', '2026-12-01', 0.1 + 0.2)
+    useApp.getState().setReconciliationAnchor('备用金', '2026-12-01', 1.005)
+    useApp.getState().setReconciliationAnchor('现金', '2026-12-01', -0.005)
+    expect(useApp.getState().settings.anchors).toEqual([
+      { account: '储蓄卡', day: '2026-12-01', amount: 0.3 },
+      { account: '备用金', day: '2026-12-01', amount: 1.01 },
+      { account: '现金', day: '2026-12-01', amount: -0.01 },
+    ])
+  })
+
   it('非有限金额不写入', () => {
     useApp.getState().setReconciliationAnchor('储蓄卡', '2026-12-01', 8000)
     const before = useApp.getState().settings

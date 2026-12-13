@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
 import { filterRecords, recordMatches } from '../../core/recordsFilter'
-import { dayLabel, effectiveRecords } from '../../core/derive'
+import { dayLabel, effectiveRecords, roundMoney } from '../../core/derive'
 import { feedDays, footerLabels, gapNotice, latestGapDay, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
@@ -96,7 +96,7 @@ function ReconciliationFooter({ account, day }: { account: string; day: Reconcil
     if (text === '') return
     const amount = Number(text)
     if (!Number.isFinite(amount)) return
-    setReconciliationAnchor(account, day.dayKey, amount)
+    setReconciliationAnchor(account, day.dayKey, roundMoney(amount))
     setDraft(null)
   }
 

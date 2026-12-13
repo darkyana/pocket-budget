@@ -1,3 +1,4 @@
+import { subMoney, sumMoney } from './derive'
 import { isRestDay } from './holidays'
 import { monthKeyOf, yearKeyOf } from './time'
 import type { MoneyRecord, RoutineBucket } from './types'
@@ -52,24 +53,24 @@ export function sampleRecords(now: Date): MoneyRecord[] {
     const buckets = planFor(date)
     const ratio = DAY_RATIOS[(d - 1) % DAY_RATIOS.length]
     const weights = SIDE_WEIGHTS[(d - 1) % SIDE_WEIGHTS.length]
-    const target = Math.round(buckets.reduce((s, b) => s + b.expect, 0) * ratio)
+    const target = Math.round(sumMoney(buckets.map((b) => b.expect)) * ratio)
     const kept = buckets.filter((b) => b.name === '三餐' || keepBucket(b.name, d, rest))
     const raw = kept.map((b) => b.expect * ratio * (weights[b.name] ?? 1))
     const scale = raw.length > 0 ? target / raw.reduce((s, x) => s + x, 0) : 0
     const parts = kept.map((b, i) => ({ name: b.name, amt: Math.round(raw[i] * scale) }))
     const meal = parts.find((p) => p.name === '三餐')
-    if (meal) meal.amt += target - parts.reduce((s, p) => s + p.amt, 0)
+    if (meal) meal.amt += subMoney(target, sumMoney(parts.map((p) => p.amt)))
     for (const p of parts) {
       if (p.amt < 1) continue
       const account = accountOf(p.name, p.amt, d)
       if (p.name === '三餐' && p.amt >= 150) {
         const first = Math.round(p.amt * 0.6)
         records.push({ id: nid(), ts: at(d, 12, 10), kind: 'routine', category: p.name, amount: first, note: noteOf(rest, p.name, d), account })
-        records.push({ id: nid(), ts: at(d, 19, 5), kind: 'routine', category: p.name, amount: p.amt - first, note: '', account })
+        records.push({ id: nid(), ts: at(d, 19, 5), kind: 'routine', category: p.name, amount: subMoney(p.amt, first), note: '', account })
       } else if (p.name === '咖啡' && p.amt >= 100) {
         const first = Math.round(p.amt * 0.55)
         records.push({ id: nid(), ts: at(d, 14, 25), kind: 'routine', category: p.name, amount: first, note: noteOf(rest, p.name, d), account })
-        records.push({ id: nid(), ts: at(d, 16, 15), kind: 'routine', category: p.name, amount: p.amt - first, note: '', account })
+        records.push({ id: nid(), ts: at(d, 16, 15), kind: 'routine', category: p.name, amount: subMoney(p.amt, first), note: '', account })
       } else {
         const hour = p.name === '交通' ? 9 : p.name === '日用' ? 18 : p.name === '其他' ? 20 : 12
         records.push({ id: nid(), ts: at(d, hour, (d * 17 + hour * 3) % 60), kind: 'routine', category: p.name, amount: p.amt, note: noteOf(rest, p.name, d + hour), account })
@@ -84,11 +85,11 @@ export function sampleRecords(now: Date): MoneyRecord[] {
     if (b.name === '三餐' && amt >= 150) {
       const first = Math.round(amt * 0.6)
       records.push({ id: nid(), ts: at(0, 11, 30), kind: 'routine', category: b.name, amount: first, note: todayRest ? '早午餐' : '', account: '储蓄卡' })
-      records.push({ id: nid(), ts: at(0, 18, 40), kind: 'routine', category: b.name, amount: amt - first, note: '', account: '现金' })
+      records.push({ id: nid(), ts: at(0, 18, 40), kind: 'routine', category: b.name, amount: subMoney(amt, first), note: '', account: '现金' })
     } else if (b.name === '咖啡' && amt >= 100) {
       const first = Math.round(amt * 0.55)
       records.push({ id: nid(), ts: at(0, 14, 10), kind: 'routine', category: b.name, amount: first, note: '和朋友', account: '现金' })
-      records.push({ id: nid(), ts: at(0, 16, 20), kind: 'routine', category: b.name, amount: amt - first, note: '', account: '现金' })
+      records.push({ id: nid(), ts: at(0, 16, 20), kind: 'routine', category: b.name, amount: subMoney(amt, first), note: '', account: '现金' })
     } else {
       const hour = b.name === '三餐' ? 12 : 15
       records.push({ id: nid(), ts: at(0, hour, 5), kind: 'routine', category: b.name, amount: amt, note: b.name === '交通' ? (todayRest ? '打车' : '地铁') : '', account: '现金' })

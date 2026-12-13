@@ -1,4 +1,4 @@
-import type { DayStatus } from '../core/derive'
+import { cmpMoney, scaleMoney, type DayStatus } from '../core/derive'
 
 export const statusColor = (s: DayStatus) => (s === 'over' ? 'var(--over)' : s === 'warn' ? 'var(--warn)' : 'var(--ok)')
 
@@ -12,4 +12,4 @@ export const remainBar = (left: number, limit: number) => ({
 })
 
 export const leftStatus = (left: number, limit: number): DayStatus =>
-  left < 0 ? 'over' : left < limit * 0.2 ? 'warn' : 'ok'
+  cmpMoney(left, 0) < 0 ? 'over' : cmpMoney(left, scaleMoney(limit, 0.2)) < 0 ? 'warn' : 'ok'
