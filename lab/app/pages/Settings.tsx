@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { todayDayType, monthQuickCalc, DEFAULT_ROUTINE_RATIO } from '../../core/derive'
-import { dayKeyOf } from '../../core/time'
+import { monthQuickCalc, DEFAULT_ROUTINE_RATIO } from '../../core/derive'
+import type { Settings } from '../../core/types'
 import { useDragSort } from '../components/dragSort'
 import { Sheet } from '../components/Sheet'
 import { useApp } from '../store'
@@ -14,9 +14,59 @@ import { money, moneyExact } from '../format'
 
 type Seg = 'routine' | 'fixed' | 'budget'
 
+const ROUTINE_SECTIONS = ['工作日', '周末日'] as const
+
 function arrayMove<T>(arr: T[], from: number, to: number) {
   const [x] = arr.splice(from, 1)
   arr.splice(to, 0, x)
+}
+
+function RoutineDaySection({
+  dayType,
+  buckets,
+  onReorder,
+  onEdit,
+  onDelete,
+  onAdd,
+}: {
+  dayType: string
+  buckets: Settings['dayPlans'][string]
+  onReorder(from: number, to: number): void
+  onEdit(index: number): void
+  onDelete(index: number): void
+  onAdd(): void
+}) {
+  const drag = useDragSort(buckets.length, onReorder)
+  return (
+    <div className="card">
+      <div className="row-block">
+        <b>{dayType}</b>
+      </div>
+      {buckets.map((bucket, index) => {
+        const row = drag.rowProps(index)
+        return (
+          <div key={`${bucket.name}-${index}`} {...row}>
+            <button
+              type="button"
+              className="setrow-main"
+              onClick={() => {
+                if (drag.guardClick()) return
+                onEdit(index)
+              }}
+            >
+              {bucket.name} <span className="small muted">期望 {money(bucket.expect)}</span>
+            </button>
+            <ConfirmButton label="删" confirmLabel="确认删？" onConfirm={() => onDelete(index)} />
+          </div>
+        )
+      })}
+      <div className="block-gap">
+        <button type="button" className="btn2" onClick={onAdd}>
+          ＋ 新增日常
+        </button>
+      </div>
+    </div>
+  )
 }
 
 interface FormSpec {
@@ -40,15 +90,6 @@ export function SettingsPage() {
   const [ratioSheet, setRatioSheet] = useState(false)
   const mergeArmed = useRef<{ name: string } | null>(null)
 
-  const dayTypes = Object.keys(settings.dayPlans)
-  const effDayType = todayDayType(settings, new Date())
-  const buckets = settings.dayPlans[effDayType] ?? []
-
-  const dragRoutine = useDragSort(buckets.length, (from, to) =>
-    updateSettings((s) => {
-      arrayMove(s.dayPlans[effDayType], from, to)
-    }),
-  )
   const dragBudget = useDragSort(settings.budgets.length, (from, to) =>
     updateSettings((s) => {
       arrayMove(s.budgets, from, to)
@@ -65,14 +106,15 @@ export function SettingsPage() {
     return Number.isFinite(n) && n > 0 ? n : null
   }
 
-  function editBucket(index: number) {
-    const b = buckets[index]
+  function editBucket(dayType: string, index: number) {
+    const bucket = settings.dayPlans[dayType]?.[index]
+    if (!bucket) return
     mergeArmed.current = null
     setForm({
-      title: `编辑日常（${effDayType}）`,
+      title: `编辑日常（${dayType}）`,
       fields: [
-        { key: 'name', label: '类别名', type: 'text', initial: b.name },
-        { key: 'expect', label: '单日期望（元）', type: 'number', initial: String(b.expect) },
+        { key: 'name', label: '类别名', type: 'text', initial: bucket.name },
+        { key: 'expect', label: '单日期望（元）', type: 'number', initial: String(bucket.expect) },
       ],
       onSubmit: (values) => {
         const expect = num(values.expect)
@@ -81,28 +123,30 @@ export function SettingsPage() {
           toast('类别名和期望金额都要填')
           return
         }
-        saveRoutine(effDayType, index, { name, expect })
+        const message = saveRoutine(dayType, index, { name, expect })
         setForm(null)
-        toast(name === b.name ? '已保存' : '已保存，历史流水已同步改名')
+        toast(message)
       },
     })
   }
 
-  function addBucket() {
+  function addBucket(dayType: string) {
     setForm({
-      title: `新增日常（${effDayType}）`,
+      title: `新增日常（${dayType}）`,
       fields: [
         { key: 'name', label: '类别名', type: 'text', placeholder: '如：咖啡' },
         { key: 'expect', label: '单日期望（元）', type: 'number', placeholder: '如：20' },
       ],
       onSubmit: (values) => {
         const expect = num(values.expect)
-        if (!values.name.trim() || expect === null) {
+        const name = values.name.trim()
+        if (!name || expect === null) {
           toast('类别名和期望金额都要填')
           return
         }
         updateSettings((s) => {
-          s.dayPlans[effDayType].push({ name: values.name.trim(), expect })
+          if (!s.dayPlans[dayType]) s.dayPlans[dayType] = []
+          s.dayPlans[dayType].push({ name, expect })
         })
         setForm(null)
         toast('已新增')
@@ -252,66 +296,26 @@ export function SettingsPage() {
         onChange={setSeg}
       />
 
-      {seg === 'routine' && (
-        <div className="card">
-          <div className="row-block">
-            <b>今天算哪种日子？</b>
-          </div>
-          <div className="chips">
-            {dayTypes.map((name) => (
-              <button
-                type="button"
-                key={name}
-                className={name === effDayType ? 'chip on' : 'chip'}
-                onClick={() => {
-                  updateSettings((s) => {
-                    s.dayType = name
-                    s.dayTypeSetFor = dayKeyOf(new Date())
-                  })
-                  toast(`日型切到：${name}（今天）`)
-                }}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-          <div className="small muted hint">
-            当前：{effDayType} · 按周末与法定节假日自动选，点选只改今天
-          </div>
-          {buckets.map((b, i) => {
-            const p = dragRoutine.rowProps(i)
-            return (
-              <div key={`${b.name}-${i}`} {...p}>
-                <button
-                  type="button"
-                  className="setrow-main"
-                  onClick={() => {
-                    if (dragRoutine.guardClick()) return
-                    editBucket(i)
-                  }}
-                >
-                  {b.name} <span className="small muted">期望 {money(b.expect)}</span>
-                </button>
-                <ConfirmButton
-                  label="删"
-                  confirmLabel="确认删？"
-                  onConfirm={() => {
-                    updateSettings((s) => {
-                      s.dayPlans[effDayType].splice(i, 1)
-                    })
-                    toast('已删')
-                  }}
-                />
-              </div>
-            )
-          })}
-          <div className="block-gap">
-            <button type="button" className="btn2" onClick={addBucket}>
-              ＋ 新增日常
-            </button>
-          </div>
-        </div>
-      )}
+      {seg === 'routine' && ROUTINE_SECTIONS.map((dayType) => (
+        <RoutineDaySection
+          key={dayType}
+          dayType={dayType}
+          buckets={settings.dayPlans[dayType] ?? []}
+          onReorder={(from, to) =>
+            updateSettings((s) => {
+              arrayMove(s.dayPlans[dayType], from, to)
+            })
+          }
+          onEdit={(index) => editBucket(dayType, index)}
+          onDelete={(index) => {
+            updateSettings((s) => {
+              s.dayPlans[dayType].splice(index, 1)
+            })
+            toast('已删')
+          }}
+          onAdd={() => addBucket(dayType)}
+        />
+      ))}
 
       {seg === 'fixed' && (
         <div className="card">

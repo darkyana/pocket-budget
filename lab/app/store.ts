@@ -58,6 +58,26 @@ function validateNames(previous: { name: string }[], next: { name: string }[], s
   }
 }
 
+function renameCollides(matchingOld: number, alreadyNew: number) {
+  return matchingOld > 0 && alreadyNew + matchingOld > Math.max(1, alreadyNew)
+}
+
+function routineRenameCollisions(dayPlans: Settings['dayPlans'], dayType: string, from: string, to: string) {
+  const collisions: string[] = []
+  for (const [otherType, buckets] of Object.entries(dayPlans)) {
+    if (otherType === dayType) continue
+    let matchingOld = 0
+    let alreadyNew = 0
+    for (const bucket of buckets) {
+      const trimmed = bucket.name.trim()
+      if (trimmed === from) matchingOld += 1
+      else if (trimmed === to) alreadyNew += 1
+    }
+    if (renameCollides(matchingOld, alreadyNew)) collisions.push(otherType)
+  }
+  return collisions
+}
+
 function validateSettings(previous: Settings, next: Settings) {
   for (const [dayType, buckets] of Object.entries(next.dayPlans)) {
     if (!Object.hasOwn(previous.dayPlans, dayType) && !['工作日', '周末日'].includes(dayType)) {
@@ -82,6 +102,7 @@ interface AppState {
   addBudgetEntry(budget: string, dir: 'out' | 'in', amount: number, note: string, account: string, date: string): void
   markFixedExpensePaid(name: string, payment: { account: string; date: string }): void
   addTransfer(from: string, to: string, amount: number, note: string, date: string): void
+  addIncome(account: string, amount: number, note: string, date: string): void
   editRecord(id: string, patch: { amount: number; note: string; account: string; date: string; from?: string; to?: string }): void
   saveEntryRecord(
     id: string,
@@ -107,7 +128,9 @@ interface AppState {
   clearPendingCats(): void
   updateSettings(mutate: (draft: Settings) => void): void
   removeAccount(name: string): void
-  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): void
+  setReconciliationAnchor(account: string, day: string, amount: number): void
+  clearReconciliationAnchor(account: string, day: string): void
+  saveRoutine(dayType: string, index: number, next: Settings['dayPlans'][string][number]): string
   saveBudget(index: number, next: Settings['budgets'][number]): void
   clearRecords(): void
   factoryReset(): void
@@ -198,10 +221,19 @@ export const useApp = create<AppState>()((set, get) => ({
     persist(get())
   },
 
+  addIncome(account, amount, note, date) {
+    validateRecordDate(date)
+    const acct = requireAccount(account)
+    const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'income', account: acct, amount, note }
+    set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
+    persist(get())
+  },
+
   editRecord(id, patch) {
     validateRecordDate(patch.date)
-    set((s) => ({
-      records: s.records.map((e): MoneyRecord => {
+    set((s) => {
+      let settings = s.settings
+      const records = s.records.map((e): MoneyRecord => {
         if (e.id !== id || e.kind === 'fixed') return e
         if (e.kind === 'transfer') {
           return {
@@ -214,6 +246,7 @@ export const useApp = create<AppState>()((set, get) => ({
           }
         }
         const acct = requireAccount(patch.account)
+        if (e.kind === 'income') settings = withAccount(settings, acct)
         return {
           ...e,
           amount: patch.amount,
@@ -221,8 +254,9 @@ export const useApp = create<AppState>()((set, get) => ({
           ts: timestampOf(patch.date, new Date(e.ts)),
           account: acct,
         }
-      }),
-    }))
+      })
+      return { records, settings }
+    })
     persist(get())
   },
 
@@ -311,10 +345,33 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!previous) throw new Error('日常不存在')
     const settings = structuredClone(s.settings)
     const name = next.name.trim()
+    const oldTrimmed = previous.name.trim()
     settings.dayPlans[dayType][index] = { ...next, name }
     validateSettings(s.settings, settings)
-    set({ settings, records: renameRecordAnchor(s.records, 'routine', previous.name, name) })
+    let message = '已保存'
+    if (name !== oldTrimmed) {
+      const collisions = routineRenameCollisions(settings.dayPlans, dayType, oldTrimmed, name)
+      if (collisions.length > 0) throw new Error(`${collisions.join('、')}已有「${name}」，这次改名未生效`)
+      message = '已保存，历史流水已同步改名'
+      for (const [otherType, buckets] of Object.entries(settings.dayPlans)) {
+        if (otherType === dayType) continue
+        for (const bucket of buckets) {
+          if (bucket.name.trim() === oldTrimmed) {
+            bucket.name = name
+            message = '已保存，另一日型和历史流水已同步改名'
+          }
+        }
+      }
+      validateSettings(s.settings, settings)
+    }
+    let records = s.records
+    if (name !== oldTrimmed) {
+      records = renameRecordAnchor(records, 'routine', previous.name, name)
+      if (previous.name !== oldTrimmed) records = renameRecordAnchor(records, 'routine', oldTrimmed, name)
+    }
+    set({ settings, records })
     persist(get())
+    return message
   },
 
   saveBudget(index, next) {
@@ -357,10 +414,31 @@ export const useApp = create<AppState>()((set, get) => ({
       settings: {
         ...s.settings,
         accounts: s.settings.accounts.filter((a) => a !== name),
+        anchors: s.settings.anchors.filter((a) => a.account !== name),
         ...(s.settings.lastAccount === name ? { lastAccount: undefined } : {}),
         ...(s.settings.lastTransferTo === name ? { lastTransferTo: undefined } : {}),
       },
     })
+    persist(get())
+  },
+
+  setReconciliationAnchor(account, day, amount) {
+    if (!Number.isFinite(amount)) throw new Error('金额必须是有限数字')
+    const s = get()
+    const anchors = s.settings.anchors.slice()
+    const index = anchors.findIndex((a) => a.account === account && a.day === day)
+    const next = { account, day, amount }
+    if (index >= 0) anchors[index] = next
+    else anchors.push(next)
+    set({ settings: { ...s.settings, anchors } })
+    persist(get())
+  },
+
+  clearReconciliationAnchor(account, day) {
+    const s = get()
+    const anchors = s.settings.anchors.filter((a) => a.account !== account || a.day !== day)
+    if (anchors.length === s.settings.anchors.length) return
+    set({ settings: { ...s.settings, anchors } })
     persist(get())
   },
 

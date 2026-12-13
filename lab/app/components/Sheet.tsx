@@ -25,7 +25,7 @@ export function Sheet({
           <div className="sheet-title">{title}</div>
           {headerExtra}
         </div>
-        {children}
+        <div className="sheet-body">{children}</div>
       </div>
     </div>
   )
