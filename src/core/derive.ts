@@ -2,6 +2,56 @@ import type { DayTypeName, ExpenseCycle, MoneyRecord, Settings } from './types'
 import { dayKeyOf, dayOfMonth, daysInMonth, isSameDay, isSameWeek, monthKeyOf, projectMonthEnd, yearKeyOf } from './time'
 import { isRestDay } from './holidays'
 
+export function toFen(yuan: number): number {
+  if (!Number.isFinite(yuan)) return 0
+  const sign = yuan < 0 ? -1 : 1
+  const fen = sign * Math.round(Math.abs(yuan) * 100 + 1e-8)
+  return fen === 0 ? 0 : fen
+}
+
+export function fromFen(fen: number): number {
+  return fen / 100
+}
+
+export function roundMoney(yuan: number): number {
+  return fromFen(toFen(yuan))
+}
+
+export function sameMoney(a: number, b: number): boolean {
+  return toFen(a) === toFen(b)
+}
+
+export function cmpMoney(a: number, b: number): number {
+  return toFen(a) - toFen(b)
+}
+
+export function subMoney(a: number, b: number): number {
+  return fromFen(toFen(a) - toFen(b))
+}
+
+export function sumMoney(amounts: Iterable<number>): number {
+  let fen = 0
+  for (const amount of amounts) fen += toFen(amount)
+  return fromFen(fen)
+}
+
+export function scaleMoney(yuan: number, factor: number): number {
+  if (!Number.isFinite(factor)) return 0
+  const scaled = toFen(yuan) * factor
+  const sign = scaled < 0 ? -1 : 1
+  const fen = sign * Math.round(Math.abs(scaled) + 1e-8)
+  return fromFen(fen === 0 ? 0 : fen)
+}
+
+export function dayOutflow(records: MoneyRecord[]): number {
+  let fen = 0
+  for (const record of records) {
+    if (record.kind === 'routine' || record.kind === 'fixed') fen += toFen(record.amount)
+    else if (record.kind === 'budget') fen += record.dir === 'out' ? toFen(record.amount) : -toFen(record.amount)
+  }
+  return fromFen(fen)
+}
+
 export function renameRecordAnchor(
   records: MoneyRecord[],
   kind: 'routine' | 'budget' | 'fixed',
@@ -47,7 +97,7 @@ export const DEFAULT_ROUTINE_RATIO = 0.6
 
 export function dayExpectSum(dayPlans: Settings['dayPlans'], date: Date): number {
   const dayTypes = Object.keys(dayPlans)
-  return (dayPlans[autoDayType(date, dayTypes)] ?? []).reduce((s, b) => s + b.expect, 0)
+  return sumMoney((dayPlans[autoDayType(date, dayTypes)] ?? []).map((b) => b.expect))
 }
 
 export interface MonthQuickCalc {
@@ -72,7 +122,7 @@ export function monthQuickCalc(settings: Settings, now: Date): MonthQuickCalc {
   const days = daysInMonth(now)
   let workDays = 0
   let restDays = 0
-  let routineBase = 0
+  let routineBaseFen = 0
   let workExpect = 0
   let restExpect = 0
   for (let d = 1; d <= days; d++) {
@@ -85,16 +135,17 @@ export function monthQuickCalc(settings: Settings, now: Date): MonthQuickCalc {
       workDays++
       workExpect = expect
     }
-    routineBase += expect
+    routineBaseFen += toFen(expect)
   }
+  const routineBase = fromFen(routineBaseFen)
   const ratio = settings.routineSpendRatio ?? DEFAULT_ROUTINE_RATIO
-  const routineTotal = routineBase * ratio
-  const budgetTotal = settings.budgets.reduce((s, b) => s + b.month, 0)
+  const routineTotal = scaleMoney(routineBase, ratio)
+  const budgetTotal = sumMoney(settings.budgets.map((b) => b.month))
   const monthly = settings.fixedExpenses.filter((c) => (c.cycle ?? 'monthly') === 'monthly')
   const yearly = settings.fixedExpenses.filter((c) => c.cycle === 'yearly')
-  const fixedMonthlyTotal = monthly.reduce((s, c) => s + c.amount, 0)
-  const fixedYearlyTotal = yearly.reduce((s, c) => s + c.amount, 0)
-  const fixedYearlyAmortized = fixedYearlyTotal / 12
+  const fixedMonthlyTotal = sumMoney(monthly.map((c) => c.amount))
+  const fixedYearlyTotal = sumMoney(yearly.map((c) => c.amount))
+  const fixedYearlyAmortized = scaleMoney(fixedYearlyTotal, 1 / 12)
   return {
     workDays,
     restDays,
@@ -110,7 +161,7 @@ export function monthQuickCalc(settings: Settings, now: Date): MonthQuickCalc {
     fixedYearlyCount: yearly.length,
     fixedYearlyTotal,
     fixedYearlyAmortized,
-    total: routineTotal + budgetTotal + fixedMonthlyTotal + fixedYearlyAmortized,
+    total: sumMoney([routineTotal, budgetTotal, fixedMonthlyTotal, fixedYearlyAmortized]),
   }
 }
 
@@ -123,14 +174,17 @@ export interface RoutineView {
 
 export function routineToday(records: MoneyRecord[], settings: Settings, now: Date) {
   const buckets: RoutineView[] = (settings.dayPlans[todayDayType(settings, now)] ?? []).map((b) => {
-    const spent = records.reduce((sum, e) => {
-      return e.kind === 'routine' && e.category === b.name && isSameDay(e.ts, now) ? sum + e.amount : sum
-    }, 0)
-    return { name: b.name, expect: b.expect, spent, left: b.expect - spent }
+    let spentFen = 0
+    for (const e of records) {
+      if (e.kind === 'routine' && e.category === b.name && isSameDay(e.ts, now)) spentFen += toFen(e.amount)
+    }
+    const spent = fromFen(spentFen)
+    const expect = roundMoney(b.expect)
+    return { name: b.name, expect, spent, left: subMoney(expect, spent) }
   })
-  const totalSpent = buckets.reduce((s, b) => s + b.spent, 0)
-  const totalExpect = buckets.reduce((s, b) => s + b.expect, 0)
-  return { buckets, totalSpent, totalExpect, left: totalExpect - totalSpent }
+  const totalSpent = sumMoney(buckets.map((b) => b.spent))
+  const totalExpect = sumMoney(buckets.map((b) => b.expect))
+  return { buckets, totalSpent, totalExpect, left: subMoney(totalExpect, totalSpent) }
 }
 
 export interface PaceView {
@@ -141,13 +195,18 @@ export interface PaceView {
 
 export function routinePace(records: MoneyRecord[], settings: Settings, now: Date, realNow: Date = now): PaceView {
   const key = monthKeyOf(now)
-  const spent = records.reduce((sum, e) => (e.kind === 'routine' && monthKeyOf(e.ts) === key ? sum + e.amount : sum), 0)
-  const upto = monthKeyOf(now) < monthKeyOf(realNow) ? daysInMonth(now) : dayOfMonth(now)
-  let possible = 0
-  for (let d = 1; d <= upto; d++) {
-    possible += dayExpectSum(settings.dayPlans, new Date(now.getFullYear(), now.getMonth(), d))
+  let spentFen = 0
+  for (const e of records) {
+    if (e.kind === 'routine' && monthKeyOf(e.ts) === key) spentFen += toFen(e.amount)
   }
-  return { spent, possible, ratio: possible > 0 ? spent / possible : 0 }
+  const spent = fromFen(spentFen)
+  const upto = monthKeyOf(now) < monthKeyOf(realNow) ? daysInMonth(now) : dayOfMonth(now)
+  let possibleFen = 0
+  for (let d = 1; d <= upto; d++) {
+    possibleFen += toFen(dayExpectSum(settings.dayPlans, new Date(now.getFullYear(), now.getMonth(), d)))
+  }
+  const possible = fromFen(possibleFen)
+  return { spent, possible, ratio: cmpMoney(possible, 0) > 0 ? spent / possible : 0 }
 }
 
 export type DayStatus = 'ok' | 'warn' | 'over'
@@ -204,8 +263,8 @@ export function dayRetroMonth(records: MoneyRecord[], settings: Settings, now: D
     const dayType = autoDayType(date, Object.keys(settings.dayPlans))
     const expect = dayExpectSum(settings.dayPlans, date)
     const entries = byDay.get(day) ?? []
-    const spent = entries.reduce((s, e) => s + e.amount, 0)
-    const ratio = expect > 0 ? spent / expect : spent > 0 ? Infinity : 0
+    const spent = sumMoney(entries.map((e) => e.amount))
+    const ratio = cmpMoney(expect, 0) > 0 ? spent / expect : cmpMoney(spent, 0) > 0 ? Infinity : 0
     return {
       day,
       date,
@@ -245,16 +304,16 @@ export interface RetroStats {
 
 function avgOf(label: string, days: DayRetro[]): GroupAvg | null {
   if (days.length === 0) return null
-  const spent = days.reduce((s, d) => s + d.spent, 0)
-  const expect = days.reduce((s, d) => s + d.expect, 0)
-  return { label, days: days.length, spent, expect, ratio: expect > 0 ? spent / expect : spent > 0 ? Infinity : 0 }
+  const spent = sumMoney(days.map((d) => d.spent))
+  const expect = sumMoney(days.map((d) => d.expect))
+  return { label, days: days.length, spent, expect, ratio: cmpMoney(expect, 0) > 0 ? spent / expect : cmpMoney(spent, 0) > 0 ? Infinity : 0 }
 }
 
 export function retroStats(month: DayRetro[]): RetroStats {
   const passed = month.filter((d) => d.passed)
-  const spent = passed.reduce((s, d) => s + d.spent, 0)
-  const possible = passed.reduce((s, d) => s + d.expect, 0)
-  const ranked = passed.filter((d) => d.expect > 0).sort((a, b) => a.ratio - b.ratio)
+  const spent = sumMoney(passed.map((d) => d.spent))
+  const possible = sumMoney(passed.map((d) => d.expect))
+  const ranked = passed.filter((d) => cmpMoney(d.expect, 0) > 0).sort((a, b) => a.ratio - b.ratio)
   return {
     passedDays: passed.length,
     okDays: passed.filter((d) => d.status === 'ok').length,
@@ -262,7 +321,7 @@ export function retroStats(month: DayRetro[]): RetroStats {
     overDays: passed.filter((d) => d.status === 'over').length,
     spent,
     possible,
-    saved: possible - spent,
+    saved: subMoney(possible, spent),
     best: ranked[0] ?? null,
     worst: ranked[ranked.length - 1] ?? null,
     workAvg: avgOf('工作日', passed.filter((d) => d.dayType === '工作日')),
@@ -295,7 +354,9 @@ export function kindStatOf(overview: MonthOverview, key: MonthKindKey): MoneySta
 }
 
 function netAmount(entries: Extract<MoneyRecord, { kind: 'budget' }>[]): number {
-  return entries.reduce((sum, e) => sum + (e.dir === 'out' ? e.amount : -e.amount), 0)
+  let fen = 0
+  for (const e of entries) fen += e.dir === 'out' ? toFen(e.amount) : -toFen(e.amount)
+  return fromFen(fen)
 }
 
 export function monthOverview(records: MoneyRecord[], now: Date): MonthOverview {
@@ -307,18 +368,22 @@ export function monthOverview(records: MoneyRecord[], now: Date): MonthOverview 
   const loose = budgetEntries.filter((e) => e.budget === '')
   const fixedPaid = effectiveRecords(records).filter((e): e is Extract<MoneyRecord, { kind: 'fixed' }> => e.kind === 'fixed' && inMonth(e.ts))
   const kinds: MonthKindStat[] = [
-    { key: 'routine', count: routineEntries.length, amount: routineEntries.reduce((s, e) => s + e.amount, 0) },
+    { key: 'routine', count: routineEntries.length, amount: sumMoney(routineEntries.map((e) => e.amount)) },
     { key: 'budget', count: assigned.filter((e) => e.dir === 'out').length, amount: netAmount(assigned) },
-    { key: 'fixed', count: fixedPaid.length, amount: fixedPaid.reduce((s, e) => s + e.amount, 0) },
+    { key: 'fixed', count: fixedPaid.length, amount: sumMoney(fixedPaid.map((e) => e.amount)) },
   ]
   const looseCount = loose.filter((e) => e.dir === 'out').length
   const looseAmount = netAmount(loose)
+  let incomeFen = 0
+  for (const e of records) {
+    if (e.kind === 'income' && inMonth(e.ts)) incomeFen += toFen(e.amount)
+  }
   return {
     kinds,
-    totalAmount: kinds.reduce((s, k) => s + k.amount, 0) + looseAmount,
+    totalAmount: sumMoney([...kinds.map((k) => k.amount), looseAmount]),
     totalCount: kinds.reduce((s, k) => s + k.count, 0),
     transfers: records.filter((e) => e.kind === 'transfer' && inMonth(e.ts)).length,
-    income: records.reduce((sum, e) => (e.kind === 'income' && inMonth(e.ts) ? sum + e.amount : sum), 0),
+    income: fromFen(incomeFen),
     unassigned: looseCount > 0 ? { count: looseCount, amount: looseAmount } : null,
   }
 }
@@ -360,19 +425,21 @@ export function budgetViews(records: MoneyRecord[], settings: Settings, now: Dat
     const weekSpent = netBudgetSpend(records, p.name, (ts) => isSameWeek(ts, now))
     const monthEntries = budgetEntriesIn(records, p.name, (ts) => monthKeyOf(ts) === monthKeyOf(now))
     const monthSpent = netAmount(monthEntries)
-    const monthRatio = monthSpent / p.month
+    const month = roundMoney(p.month)
+    const weekBudget = scaleMoney(month, 1 / 4)
+    const monthRatio = cmpMoney(month, 0) === 0 ? (cmpMoney(monthSpent, 0) > 0 ? Infinity : 0) : monthSpent / month
     return {
       name: p.name,
-      month: p.month,
-      weekBudget: p.month / 4,
+      month,
+      weekBudget,
       weekSpent,
-      weekLeft: p.month / 4 - weekSpent,
+      weekLeft: subMoney(weekBudget, weekSpent),
       monthSpent,
-      monthLeft: p.month - monthSpent,
+      monthLeft: subMoney(month, monthSpent),
       monthStatus: statusOfRatio(monthRatio),
       monthOutCount: monthEntries.filter((e) => e.dir === 'out').length,
       monthBackflow: monthEntries.filter((e) => e.dir === 'in').length,
-      projection: elapsed ? monthSpent : projectMonthEnd(monthSpent, now),
+      projection: elapsed ? monthSpent : roundMoney(projectMonthEnd(monthSpent, now)),
     }
   })
 }
@@ -382,9 +449,9 @@ export function visibleBudgets(views: BudgetView[]): BudgetView[] {
 }
 
 export function budgetMonthPace(views: BudgetView[]): PaceView {
-  const spent = views.reduce((s, v) => s + v.monthSpent, 0)
-  const possible = views.reduce((s, v) => s + v.month, 0)
-  return { spent, possible, ratio: possible > 0 ? spent / possible : 0 }
+  const spent = sumMoney(views.map((v) => v.monthSpent))
+  const possible = sumMoney(views.map((v) => v.month))
+  return { spent, possible, ratio: cmpMoney(possible, 0) > 0 ? spent / possible : 0 }
 }
 
 export function expensePeriodKey(now: Date, cycle: ExpenseCycle): string {
@@ -417,7 +484,7 @@ export interface FixedExpenseView {
 export function fixedExpensesThisPeriod(records: MoneyRecord[], settings: Settings, now: Date): FixedExpenseView[] {
   return settings.fixedExpenses.map((c) => {
     const cycle = c.cycle ?? 'monthly'
-    return { name: c.name, amount: c.amount, cycle, paid: fixedExpensePaid(records, c.name, cycle, now) }
+    return { name: c.name, amount: roundMoney(c.amount), cycle, paid: fixedExpensePaid(records, c.name, cycle, now) }
   })
 }
 
@@ -429,14 +496,14 @@ export interface DayGroup {
 }
 
 export function incomeTotal(records: MoneyRecord[]): number | null {
-  let total = 0
+  let fen = 0
   let found = false
   for (const record of records) {
     if (record.kind !== 'income') continue
     found = true
-    total += record.amount
+    fen += toFen(record.amount)
   }
-  return found ? total : null
+  return found ? fromFen(fen) : null
 }
 
 export function groupByDay(records: MoneyRecord[]): DayGroup[] {
@@ -451,13 +518,7 @@ export function groupByDay(records: MoneyRecord[]): DayGroup[] {
     .sort((a, b) => (a[0] < b[0] ? 1 : -1))
     .map(([dayKey, list]) => {
       const sorted = [...list].sort((a, b) => b.ts - a.ts)
-      const outflow = sorted.reduce((s, e) => {
-        if (e.kind === 'routine') return s + e.amount
-        if (e.kind === 'budget') return s + (e.dir === 'out' ? e.amount : -e.amount)
-        if (e.kind === 'fixed') return s + e.amount
-        return s
-      }, 0)
-      return { dayKey, records: sorted, outflow, income: incomeTotal(sorted) }
+      return { dayKey, records: sorted, outflow: dayOutflow(sorted), income: incomeTotal(sorted) }
     })
 }
 

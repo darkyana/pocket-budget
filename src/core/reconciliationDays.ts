@@ -1,5 +1,5 @@
 import type { MoneyRecord } from './types'
-import { effectiveRecords, groupByDay, incomeTotal } from './derive'
+import { dayOutflow, effectiveRecords, fromFen, groupByDay, incomeTotal, toFen } from './derive'
 import { filterRecords, recordMatches } from './recordsFilter'
 import { dayKeyOf } from './time'
 
@@ -24,23 +24,15 @@ function hitsAccount(record: MoneyRecord, account: string): boolean {
   return record.account === account
 }
 
-function signedMovement(record: MoneyRecord, account: string): number {
-  if (record.kind === 'routine' || record.kind === 'fixed') return -record.amount
-  if (record.kind === 'budget') return record.dir === 'out' ? -record.amount : record.amount
-  if (record.kind === 'income') return record.account === account ? record.amount : 0
+function signedMovementFen(record: MoneyRecord, account: string): number {
+  const fen = toFen(record.amount)
+  if (record.kind === 'routine' || record.kind === 'fixed') return -fen
+  if (record.kind === 'budget') return record.dir === 'out' ? -fen : fen
+  if (record.kind === 'income') return record.account === account ? fen : 0
   let delta = 0
-  if (record.from === account) delta -= record.amount
-  if (record.to === account) delta += record.amount
+  if (record.from === account) delta -= fen
+  if (record.to === account) delta += fen
   return delta
-}
-
-function outflowOf(records: MoneyRecord[]): number {
-  return records.reduce((sum, record) => {
-    if (record.kind === 'routine') return sum + record.amount
-    if (record.kind === 'budget') return sum + (record.dir === 'out' ? record.amount : -record.amount)
-    if (record.kind === 'fixed') return sum + record.amount
-    return sum
-  }, 0)
 }
 
 function shiftDay(dayKey: string, days: number): string {
@@ -85,7 +77,7 @@ export function reconciliationDays(
     const list = recordsByDay.get(day)
     if (list) list.push(record)
     else recordsByDay.set(day, [record])
-    movementByDay.set(day, (movementByDay.get(day) ?? 0) + signedMovement(record, account))
+    movementByDay.set(day, (movementByDay.get(day) ?? 0) + signedMovementFen(record, account))
   }
   for (const list of recordsByDay.values()) list.sort((a, b) => b.ts - a.ts)
 
@@ -106,25 +98,26 @@ export function reconciliationDays(
   }
 
   const movementsAfterThrough = (afterDay: string, throughDay: string) => {
-    let sum = 0
-    for (const [day, amount] of movementByDay) {
-      if (day > afterDay && day <= throughDay) sum += amount
+    let fen = 0
+    for (const [day, amountFen] of movementByDay) {
+      if (day > afterDay && day <= throughDay) fen += amountFen
     }
-    return sum
+    return fen
   }
 
-  const closingOf = (day: string): number | null => {
+  const closingFenOf = (day: string): number | null => {
     const first = sortedAnchors[0]
     if (!first) return null
     const [firstDay, firstAmount] = first
-    if (day < firstDay) return firstAmount - movementsAfterThrough(day, firstDay)
+    const firstFen = toFen(firstAmount)
+    if (day < firstDay) return firstFen - movementsAfterThrough(day, firstDay)
     let previous: [string, number] | null = null
     for (const anchor of sortedAnchors) {
       if (anchor[0] >= day) break
       previous = anchor
     }
-    if (!previous) return firstAmount
-    return previous[1] + movementsAfterThrough(previous[0], day)
+    if (!previous) return firstFen
+    return toFen(previous[1]) + movementsAfterThrough(previous[0], day)
   }
 
   return enumerateDays(rangeStart, rangeEnd)
@@ -132,11 +125,14 @@ export function reconciliationDays(
     .reverse()
     .map((dayKey) => {
       const rows = recordsByDay.get(dayKey) ?? []
-      const closing = closingOf(dayKey)
-      const anchor = anchorByDay.get(dayKey) ?? null
+      const closingFen = closingFenOf(dayKey)
+      const closing = closingFen === null ? null : fromFen(closingFen)
+      const storedAnchor = anchorByDay.get(dayKey)
+      const anchorFen = storedAnchor === undefined ? null : toFen(storedAnchor)
+      const anchor = anchorFen === null ? null : fromFen(anchorFen)
       const earlierAnchor = sortedAnchors.some(([anchorDay]) => anchorDay < dayKey)
-      const gap = anchor !== null && earlierAnchor && closing !== null && anchor !== closing ? anchor - closing : null
-      return { dayKey, records: rows, outflow: outflowOf(rows), income: incomeTotal(rows), closing, anchor, gap }
+      const gap = anchorFen !== null && earlierAnchor && closingFen !== null && anchorFen !== closingFen ? fromFen(anchorFen - closingFen) : null
+      return { dayKey, records: rows, outflow: dayOutflow(rows), income: incomeTotal(rows), closing, anchor, gap }
     })
 }
 

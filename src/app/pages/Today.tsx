@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { effectiveRecords, expensePeriodKey, fixedExpensesThisPeriod, budgetMonthPace, budgetViews, routinePace, routineToday, todayDayType, visibleBudgets } from '../../core/derive'
+import { cmpMoney, effectiveRecords, expensePeriodKey, fixedExpensesThisPeriod, budgetMonthPace, budgetViews, routinePace, routineToday, subMoney, todayDayType, visibleBudgets } from '../../core/derive'
 import { useApp } from '../store'
 import { useToast } from '../toast'
 import { useLongPress } from '../components/dragSort'
@@ -58,8 +58,8 @@ export function Today() {
               </button>
             )}
           </span>
-          <b className="sub-num" style={{ color: statusColor(routine.left < 0 ? 'over' : 'ok') }}>
-            {routine.left >= 0 ? `还能花 ${money(routine.left)}` : `超 ${money(-routine.left)}`}
+          <b className="sub-num" style={{ color: statusColor(cmpMoney(routine.left, 0) < 0 ? 'over' : 'ok') }}>
+            {cmpMoney(routine.left, 0) >= 0 ? `还能花 ${money(routine.left)}` : `超 ${money(subMoney(0, routine.left))}`}
           </b>
         </div>
         {routine.buckets.length > 0 ? (
@@ -78,8 +78,8 @@ export function Today() {
                     >
                       <div className="small muted">{b.name}</div>
                       <div className="row">
-                        <b className="sub-num" style={{ color: b.left < 0 ? statusColor('over') : undefined }}>
-                          {b.left >= 0 ? money(b.left) : `超 ${money(-b.left)}`}
+                        <b className="sub-num" style={{ color: cmpMoney(b.left, 0) < 0 ? statusColor('over') : undefined }}>
+                          {cmpMoney(b.left, 0) >= 0 ? money(b.left) : `超 ${money(subMoney(0, b.left))}`}
                         </b>
                         <span className="small muted">{money(b.spent)}</span>
                       </div>
@@ -113,7 +113,7 @@ export function Today() {
         {budgets.length > 0 ? (
           budgets.map((p) => {
             const weekSt = leftStatus(p.weekLeft, p.weekBudget)
-            const weak = p.weekLeft <= 0
+            const weak = cmpMoney(p.weekLeft, 0) <= 0
             return (
               <button
                 type="button"
@@ -136,11 +136,11 @@ export function Today() {
                   <span>{p.name}</span>
                   <span className="small" style={{ color: statusColor(weekSt) }}>
                     <b>
-                      {p.weekLeft >= 0 ? `本周还能花 ${money(p.weekLeft)}` : `本周超支 ${money(-p.weekLeft)}`}
+                      {cmpMoney(p.weekLeft, 0) >= 0 ? `本周还能花 ${money(p.weekLeft)}` : `本周超支 ${money(subMoney(0, p.weekLeft))}`}
                     </b>
                     {weekSt === 'ok' && p.monthStatus !== 'ok' && (
                       <span style={{ color: statusColor(p.monthStatus) }}>
-                        {p.monthLeft >= 0 ? `（全月还剩 ${money(p.monthLeft)}）` : `（全月超支 ${money(-p.monthLeft)}）`}
+                        {cmpMoney(p.monthLeft, 0) >= 0 ? `（全月还剩 ${money(p.monthLeft)}）` : `（全月超支 ${money(subMoney(0, p.monthLeft))}）`}
                       </span>
                     )}
                   </span>

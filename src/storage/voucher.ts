@@ -1,6 +1,6 @@
 import type { MoneyRecord, PersistedState, Settings } from '../core/types'
 import { dayKeyOf } from '../core/time'
-import { effectiveRecords } from '../core/derive'
+import { effectiveRecords, roundMoney } from '../core/derive'
 import { migrate } from './migrate'
 
 export const VOUCHER_FORMAT = 'pocket-budget/voucher'
@@ -70,8 +70,6 @@ export interface FamilyLedgerVoucher {
   rows: (FamilyLedgerRow | FamilyLedgerTransferRow)[]
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100
-
 export function buildFamilyLedgerVoucher(records: MoneyRecord[]): { voucher: FamilyLedgerVoucher; skipped: number } {
   const rows: (FamilyLedgerRow | FamilyLedgerTransferRow)[] = []
   let skipped = 0
@@ -81,7 +79,7 @@ export function buildFamilyLedgerVoucher(records: MoneyRecord[]): { voucher: Fam
     if (e.kind === 'income') continue
     const date = dayKeyOf(e.ts)
     const suffix = 'note' in e && e.note.trim() ? ` — ${e.note.trim()}` : ''
-    const amount = round2(e.amount)
+    const amount = roundMoney(e.amount)
     if (e.kind === 'transfer') {
       const from = e.from.trim()
       const to = e.to.trim()

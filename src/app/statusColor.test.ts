@@ -54,5 +54,8 @@ describe('leftStatus', () => {
     expect(leftStatus(-1, 100)).toBe('over')
     expect(leftStatus(19, 100)).toBe('warn')
     expect(leftStatus(20, 100)).toBe('ok')
+    expect(leftStatus(19.996, 100)).toBe('ok')
+    expect(leftStatus(-0.004, 100)).toBe('warn')
+    expect(leftStatus(-0.005, 100)).toBe('over')
   })
 })
