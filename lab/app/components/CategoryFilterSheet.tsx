@@ -13,7 +13,7 @@ export function CategoryFilterSheet({
   selected: string[]
   routineCategories: string[]
   budgetNames: string[]
-  counts: { routine: number; budget: number; fixed: number; transfer: number; routineCat: Record<string, number>; budgetCat: Record<string, number> }
+  counts: { routine: number; budget: number; fixed: number; transfer: number; income: number; routineCat: Record<string, number>; budgetCat: Record<string, number> }
   onApply(tokens: string[]): void
   onClose(): void
 }) {
@@ -45,6 +45,9 @@ export function CategoryFilterSheet({
           </button>
           <button type="button" className={chip(draft.includes('transfer'))} onClick={() => toggle('transfer')}>
             走账 {counts.transfer}
+          </button>
+          <button type="button" className={chip(draft.includes('income'))} onClick={() => toggle('income')}>
+            收入 {counts.income}
           </button>
         </div>
         {routineCategories.length > 0 && (

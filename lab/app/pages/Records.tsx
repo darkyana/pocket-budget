@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { type MoneyRecord } from '../../core/types'
-import { filterRecords } from '../../core/recordsFilter'
-import { dayLabel, effectiveRecords, groupByDay } from '../../core/derive'
+import { filterRecords, recordMatches } from '../../core/recordsFilter'
+import { dayLabel, effectiveRecords } from '../../core/derive'
+import { feedDays, latestGapDay, type ReconciliationDay } from '../../core/reconciliationDays'
 import { useApp } from '../store'
 import { DataSheet } from '../components/DataSheet'
 import { FixedExpenseSheet } from '../components/FixedExpenseSheet'
@@ -10,6 +11,7 @@ import { Sheet } from '../components/Sheet'
 import { DateFilterSheet } from '../components/DateFilterSheet'
 import { CategoryFilterSheet } from '../components/CategoryFilterSheet'
 import { moneyExact } from '../format'
+import { keepSignedDecimal, toggleAmountSign } from '../reconciliationAmount'
 
 function describe(e: MoneyRecord): { label: string; amount: string } {
   switch (e.kind) {
@@ -27,11 +29,22 @@ function describe(e: MoneyRecord): { label: string; amount: string } {
       }
     case 'transfer':
       return { label: `走账 · ${e.from} → ${e.to}`, amount: moneyExact(e.amount) }
+    case 'income':
+      return { label: `收入 · ${e.account}`, amount: moneyExact(e.amount) }
   }
 }
 
+function scrollReconciliationGapIntoView(dayKey: string) {
+  const scroller = document.querySelector('.phone')
+  const row = document.getElementById(`reconciliation-gap-${dayKey}`)
+  if (!(scroller instanceof HTMLElement) || !row) return
+  const head = scroller.querySelector('.page-head')
+  const clearance = head instanceof HTMLElement ? head.getBoundingClientRect().bottom : scroller.getBoundingClientRect().top
+  scroller.scrollTop += row.getBoundingClientRect().top - clearance
+}
+
 function amountClass(e: MoneyRecord): string {
-  if (e.kind === 'budget' && e.dir === 'in') return 'amt-in'
+  if (e.kind === 'income' || (e.kind === 'budget' && e.dir === 'in')) return 'amt-in'
   if (e.kind === 'transfer') return 'amt-transfer'
   return 'amt-out'
 }
@@ -40,13 +53,124 @@ function targetOf(e: MoneyRecord): EntryTarget | null {
   if (e.kind === 'routine') return { type: 'routine', category: e.category }
   if (e.kind === 'budget') return { type: 'budget', budget: e.budget }
   if (e.kind === 'transfer') return { type: 'transfer' }
+  if (e.kind === 'income') return { type: 'income' }
   return null
 }
 
-function catHit(e: MoneyRecord, tokens: string[]): boolean {
-  if (e.kind === 'routine') return tokens.includes(`routine:${e.category}`)
-  if (e.kind === 'budget') return tokens.includes(`budget:${e.budget}`)
-  return tokens.includes(e.kind)
+function RecordLines({ records, onEdit }: { records: MoneyRecord[]; onEdit: (id: string) => void }) {
+  return records.map((e) => {
+    const d = describe(e)
+    return (
+      <button type="button" className="feed-item" key={e.id} onClick={() => onEdit(e.id)}>
+        <span>
+          {d.label}
+          {'note' in e && e.note ? <span className="muted small"> {e.note}</span> : null}
+        </span>
+        <span className={amountClass(e)}>{d.amount}</span>
+      </button>
+    )
+  })
+}
+
+function DayHeading({ dayKey, outflow, income, now }: { dayKey: string; outflow: number; income: number | null; now: Date }) {
+  return (
+    <div className="day-head">
+      <span>{dayLabel(dayKey, now)}</span>
+      <span className="day-head-figures">
+        <span>支出 {moneyExact(outflow)}</span>
+        {income !== null ? <span>收入 {moneyExact(income)}</span> : null}
+      </span>
+    </div>
+  )
+}
+
+function ReconciliationFooter({ account, day }: { account: string; day: ReconciliationDay }) {
+  const setReconciliationAnchor = useApp((s) => s.setReconciliationAnchor)
+  const clearReconciliationAnchor = useApp((s) => s.clearReconciliationAnchor)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const save = () => {
+    if (draft === null) return
+    const text = draft.trim()
+    if (text === '') return
+    const amount = Number(text)
+    if (!Number.isFinite(amount)) return
+    setReconciliationAnchor(account, day.dayKey, amount)
+    setDraft(null)
+  }
+
+  return (
+    <footer className="day-foot">
+      {day.closing !== null && (
+        <div className="day-foot-row">
+          <span>日终余额</span>
+          <span className="day-foot-figure">{moneyExact(day.closing)}</span>
+        </div>
+      )}
+      {day.anchor !== null && (
+        <div className="day-foot-row">
+          <span>对账锚点</span>
+          <span className="day-foot-figure">{moneyExact(day.anchor)}</span>
+        </div>
+      )}
+      {day.gap !== null && (
+        <div className="day-foot-row" id={`reconciliation-gap-${day.dayKey}`}>
+          <span>对账差额</span>
+          <span className="day-foot-figure day-foot-gap">{moneyExact(day.gap)}</span>
+        </div>
+      )}
+      {draft === null ? (
+        day.anchor === null ? (
+          <button type="button" className="link" onClick={() => setDraft('')}>
+            记下日终余额
+          </button>
+        ) : (
+          <div className="day-foot-actions">
+            <button type="button" className="link" onClick={() => setDraft(String(day.anchor))}>
+              修改
+            </button>
+            <button type="button" onClick={() => clearReconciliationAnchor(account, day.dayKey)}>
+              清除
+            </button>
+          </div>
+        )
+      ) : (
+        <form
+          className="day-foot-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            save()
+          }}
+        >
+          <div className="day-foot-amount">
+            <button
+              type="button"
+              className={draft.startsWith('-') ? 'day-foot-sign on' : 'day-foot-sign'}
+              aria-label="负号"
+              aria-pressed={draft.startsWith('-')}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setDraft((value) => toggleAmountSign(value ?? ''))}
+            >
+              −
+            </button>
+            <input
+              className="field"
+              type="text"
+              inputMode="decimal"
+              enterKeyHint="done"
+              autoComplete="off"
+              value={draft}
+              aria-label={day.anchor === null ? '日终余额' : '对账锚点'}
+              onChange={(event) => setDraft(keepSignedDecimal(event.target.value))}
+            />
+          </div>
+          <button type="submit" className="link">
+            保存
+          </button>
+        </form>
+      )}
+    </footer>
+  )
 }
 
 export function Records() {
@@ -87,24 +211,16 @@ export function Records() {
     return ''
   })()
 
-  const matchScope = (e: MoneyRecord) => {
-    if (accountFilter) {
-      if ('account' in e && e.account) {
-        if (e.account !== accountFilter) return false
-      } else if (e.kind === 'transfer') {
-        if (e.from !== accountFilter && e.to !== accountFilter) return false
-      } else {
-        return false
-      }
-    }
-    return true
-  }
-
   const dateFiltered = filterRecords(records, { from: fromDate, to: toDate })
-  const filtered = dateFiltered.filter((e) => matchScope(e) && (catFilter.length === 0 || catHit(e, catFilter)))
+  const filtered = dateFiltered.filter((e) => recordMatches(e, accountFilter, catFilter))
 
-  const groups = groupByDay(filtered)
   const now = new Date()
+  const days = feedDays(storedRecords, accountFilter, catFilter, settings.anchors, { from: fromDate, to: toDate }, now)
+  const gapDay = latestGapDay(days)
+  const jumpToGap = () => {
+    const dayKey = latestGapDay(days)
+    if (dayKey) scrollReconciliationGapIntoView(dayKey)
+  }
 
   const routineCategories = [
     ...new Set([
@@ -116,12 +232,13 @@ export function Records() {
     ...new Set([...settings.budgets.map((b) => b.name), ...records.flatMap((e) => (e.kind === 'budget' ? [e.budget] : []))]),
   ]
 
-  const scoped = dateFiltered.filter(matchScope)
+  const scoped = dateFiltered.filter((e) => recordMatches(e, accountFilter, []))
   const catCounts = {
     routine: scoped.filter((e) => e.kind === 'routine').length,
     budget: scoped.filter((e) => e.kind === 'budget').length,
     fixed: scoped.filter((e) => e.kind === 'fixed').length,
     transfer: scoped.filter((e) => e.kind === 'transfer').length,
+    income: scoped.filter((e) => e.kind === 'income').length,
     routineCat: Object.fromEntries(routineCategories.map((c) => [c, scoped.filter((e) => e.kind === 'routine' && e.category === c).length])),
     budgetCat: Object.fromEntries(budgetNames.map((b) => [b, scoped.filter((e) => e.kind === 'budget' && e.budget === b).length])),
   }
@@ -152,27 +269,17 @@ export function Records() {
           </button>
         </div>
       </div>
-      {groups.length > 0 ? (
-        groups.map((g) => (
-          <div className="card" key={g.dayKey}>
-            <div className="day-head">
-              <span>{dayLabel(g.dayKey, now)}</span>
-              <span>支出 {moneyExact(g.outflow)}</span>
-            </div>
-            {g.records.map((e) => {
-              const d = describe(e)
-              return (
-                <button type="button" className="feed-item" key={e.id} onClick={() => setEditingId(e.id)}>
-                  <span>
-                    {d.label}
-                    {'note' in e && e.note ? <span className="muted small"> {e.note}</span> : null}
-                  </span>
-                  <span className={amountClass(e)}>
-                    {d.amount}
-                  </span>
-                </button>
-              )
-            })}
+      {gapDay !== null && (
+        <div className="card gap-notice">
+          有对账差额。<button type="button" className="link" onClick={jumpToGap}>立即跳转</button>。
+        </div>
+      )}
+      {days.length > 0 ? (
+        days.map((day) => (
+          <div className="card" key={`${accountFilter}:${day.dayKey}`}>
+            <DayHeading dayKey={day.dayKey} outflow={day.outflow} income={day.income} now={now} />
+            <RecordLines records={day.records} onEdit={setEditingId} />
+            {day.reconciled && <ReconciliationFooter account={accountFilter} day={day} />}
           </div>
         ))
       ) : (
