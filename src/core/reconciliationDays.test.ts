@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MoneyRecord } from './types'
 import { groupByDay } from './derive'
-import { feedDays, latestGapDay, reconciliationDays, type ReconciliationDay } from './reconciliationDays'
+import { feedDays, footerLabels, gapNotice, latestGapDay, reconciliationDays, type FeedDay, type ReconciliationDay } from './reconciliationDays'
 
 const open = { from: '', to: '' }
 const at = (year: number, month: number, day: number, hour = 12, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
@@ -308,7 +308,7 @@ describe('reconciliation days', () => {
     ]
     const anchors = [on('2026-12-01', 8000)]
     const today = new Date(2026, 11, 3, 18)
-    const days = feedDays(records, '储蓄卡', [], anchors, open, today)
+    const days = feedDays(records, '储蓄卡', [], anchors, open, today, true)
     const dec2 = days.find((day) => day.dayKey === '2026-12-02')
     expect(days.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
     expect(dec2?.records.map((record) => record.id)).toEqual(['pay', 'meals', 'early'])
@@ -338,6 +338,7 @@ describe('reconciliation days', () => {
       anchors,
       { from: '2026-12-04', to: '2026-12-04' },
       new Date(2026, 11, 4, 18),
+      true,
     )
     expect(hidden).toEqual([
       {
@@ -359,6 +360,7 @@ describe('reconciliation days', () => {
       [on('2026-12-03', 8000)],
       { from: '2026-11-29', to: '2026-12-03' },
       new Date(2026, 11, 3, 18),
+      true,
     )
     expect(before.find((day) => day.dayKey === '2026-11-30')).toMatchObject({
       outflow: 0,
@@ -376,6 +378,7 @@ describe('reconciliation days', () => {
       [on('2026-12-01', 8000)],
       open,
       new Date(2026, 11, 2, 18),
+      true,
     )
     expect(anchoredIncome.find((day) => day.dayKey === '2026-12-01')).toMatchObject({
       outflow: 0,
@@ -392,6 +395,7 @@ describe('reconciliation days', () => {
       [],
       open,
       today,
+      true,
     )
     expect(unanchored.find((day) => day.dayKey === '2026-12-02')).toMatchObject({
       outflow: 30,
@@ -400,13 +404,13 @@ describe('reconciliation days', () => {
       reconciled: true,
     })
 
-    const reserve = feedDays(records, '备用金', [], [], open, today)
+    const reserve = feedDays(records, '备用金', [], [], open, today, true)
     expect(reserve.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02'])
     expect(reserve.find((day) => day.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['other'])
     expect(reserve.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ income: 999, outflow: 0, closing: null })
     expect(reserve.every((day) => day.records.every((record) => record.kind !== 'income' || record.account === '备用金'))).toBe(true)
 
-    const spendingOnly = feedDays(records, '储蓄卡', ['routine:三餐'], anchors, open, today)
+    const spendingOnly = feedDays(records, '储蓄卡', ['routine:三餐'], anchors, open, today, true)
     expect(spendingOnly.map((day) => day.dayKey)).toEqual(['2026-12-02'])
     expect(spendingOnly[0]).toMatchObject({
       outflow: 30,
@@ -418,17 +422,17 @@ describe('reconciliation days', () => {
     })
     expect(spendingOnly[0].records.map((record) => record.id)).toEqual(['meals'])
 
-    const incomeOnly = feedDays(records, '储蓄卡', ['income'], anchors, open, today)
+    const incomeOnly = feedDays(records, '储蓄卡', ['income'], anchors, open, today, true)
     expect(incomeOnly.map((day) => ({ dayKey: day.dayKey, ids: day.records.map((record) => record.id), income: day.income, outflow: day.outflow, closing: day.closing }))).toEqual([
       { dayKey: '2026-12-02', ids: ['pay', 'early'], income: 5000, outflow: 0, closing: null },
     ])
 
-    const union = feedDays(records, '储蓄卡', ['income', 'routine:三餐'], anchors, open, today)
+    const union = feedDays(records, '储蓄卡', ['income', 'routine:三餐'], anchors, open, today, true)
     expect(union.map((day) => day.dayKey)).toEqual(['2026-12-02'])
     expect(union[0].records.map((record) => record.id)).toEqual(['pay', 'meals', 'early'])
     expect(union[0]).toMatchObject({ outflow: 30, income: 5000, closing: null, reconciled: false })
 
-    const all = feedDays(records, '', [], anchors, open, today)
+    const all = feedDays(records, '', [], anchors, open, today, true)
     expect(all.find((day) => day.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['pay', 'meals', 'other', 'early'])
     expect(all.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ outflow: 30, income: 5999, closing: null, reconciled: false })
     expect(all.find((day) => day.dayKey === '2026-12-03')).toMatchObject({ income: null, outflow: 0, closing: null })
@@ -441,36 +445,257 @@ describe('latest gap day', () => {
   const anchors = [on('2026-12-01', 5000), on('2026-12-03', 4000), on('2026-12-04', 3000)]
 
   it('returns the latest day key among several gap days, including after the feed is reordered', () => {
-    const days = feedDays([spent], '储蓄卡', [], anchors, open, today)
+    const days = feedDays([spent], '储蓄卡', [], anchors, open, today, true)
     expect(latestGapDay(days)).toBe('2026-12-04')
     expect(latestGapDay([...days].reverse())).toBe('2026-12-04')
   })
 
   it('returns the new latest day key after a later gap is cleared', () => {
     const cleared = anchors.filter((anchor) => anchor.day !== '2026-12-04')
-    const days = feedDays([spent], '储蓄卡', [], cleared, open, today)
+    const days = feedDays([spent], '储蓄卡', [], cleared, open, today, true)
     expect(latestGapDay(days)).toBe('2026-12-03')
   })
 
   it('returns nothing when the feed has no gap', () => {
-    const days = feedDays([spent], '储蓄卡', [], [on('2026-12-01', 5000)], open, today)
+    const days = feedDays([spent], '储蓄卡', [], [on('2026-12-01', 5000)], open, today, true)
     expect(latestGapDay(days)).toBeNull()
   })
 
   it('returns nothing when a date range leaves the gap outside the feed', () => {
-    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-05', to: '2026-12-06' }, today)
+    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-05', to: '2026-12-06' }, today, true)
     expect(latestGapDay(days)).toBeNull()
   })
 
   it('returns the in-range gap day when an earlier anchor sits outside the date range', () => {
-    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-04', to: '2026-12-06' }, today)
+    const days = feedDays([spent], '储蓄卡', [], anchors, { from: '2026-12-04', to: '2026-12-06' }, today, true)
     expect(latestGapDay(days)).toBe('2026-12-04')
   })
 
   it('returns nothing for a category-filtered feed and an all-accounts feed', () => {
-    const byCategory = feedDays([spent], '储蓄卡', ['routine:宠物粮'], anchors, open, today)
-    const allAccounts = feedDays([spent], '', [], anchors, open, today)
+    const byCategory = feedDays([spent], '储蓄卡', ['routine:宠物粮'], anchors, open, today, true)
+    const allAccounts = feedDays([spent], '', [], anchors, open, today, true)
     expect(latestGapDay(byCategory)).toBeNull()
     expect(latestGapDay(allAccounts)).toBeNull()
+  })
+})
+
+describe('对账视图', () => {
+  const today = new Date(2026, 11, 10, 8)
+  const pay = (id: string, amount: number, ts: number, account = '储蓄卡'): MoneyRecord => ({
+    id,
+    ts,
+    kind: 'income',
+    account,
+    amount,
+    note: '示例公司',
+  })
+  const records = [
+    routine('food', 20, at(2026, 12, 1, 9)),
+    pay('pay', 100, at(2026, 12, 2, 10)),
+    routine('later', 30, at(2026, 12, 15, 9)),
+    routine('reserve', 8, at(2026, 12, 3, 11), '备用金'),
+  ]
+  const anchors = [on('2026-11-28', 1000), on('2026-12-16', 1050)]
+
+  const presented = (days: FeedDay[]) => ({
+    notice: gapNotice(days),
+    days: days.map((day) => ({
+      dayKey: day.dayKey,
+      ids: day.records.map((record) => record.id),
+      outflow: day.outflow,
+      income: day.income,
+      footer: day.reconciled ? footerLabels(day) : [],
+    })),
+  })
+
+  const expectMoneyLines = (days: FeedDay[]) => {
+    for (const day of days) {
+      const hasIncome = day.records.some((record) => record.kind === 'income')
+      if (day.records.length === 0) {
+        expect(day.outflow.toFixed(2)).toBe('0.00')
+        expect(day.income).toBeNull()
+      } else if (hasIncome) {
+        expect(day.income).not.toBeNull()
+      } else {
+        expect(day.income).toBeNull()
+      }
+    }
+  }
+
+  it('lists only days with records when the view is off, and leaves the anchors unchanged', () => {
+    const fed = anchors.map((anchor) => ({ ...anchor }))
+    const days = feedDays(records, '储蓄卡', [], anchors, open, today, false)
+    expect(anchors).toEqual(fed)
+    expect(presented(days)).toEqual({
+      notice: null,
+      days: [
+        { dayKey: '2026-12-15', ids: ['later'], outflow: 30, income: null, footer: [] },
+        { dayKey: '2026-12-02', ids: ['pay'], outflow: 0, income: 100, footer: [] },
+        { dayKey: '2026-12-01', ids: ['food'], outflow: 20, income: null, footer: [] },
+      ],
+    })
+    expectMoneyLines(days)
+    expect(feedDays(records, '储蓄卡', [], anchors, { from: '2026-12-14', to: '2026-12-16' }, today, false).map((day) => day.dayKey)).toEqual(['2026-12-15'])
+    expect(feedDays(records, '储蓄卡', [], anchors, { from: '2026-12-16', to: '2026-12-16' }, today, false)).toEqual([])
+    expect(feedDays([], '储蓄卡', [], [], open, today, false)).toEqual([])
+  })
+
+  it('opens the reconciliation window through today, and keeps a later day only when it has a record or an anchor', () => {
+    const fed = anchors.map((anchor) => ({ ...anchor }))
+    const days = feedDays(records, '储蓄卡', [], anchors, open, today, true)
+    expect(anchors).toEqual(fed)
+    expect(days.map((day) => day.dayKey)).toEqual([
+      '2026-12-16',
+      '2026-12-15',
+      '2026-12-10',
+      '2026-12-09',
+      '2026-12-08',
+      '2026-12-07',
+      '2026-12-06',
+      '2026-12-05',
+      '2026-12-04',
+      '2026-12-03',
+      '2026-12-02',
+      '2026-12-01',
+      '2026-11-30',
+      '2026-11-29',
+      '2026-11-28',
+    ])
+    expect(presented(days).notice).toBeNull()
+    expectMoneyLines(days)
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-16')).toEqual({
+      dayKey: '2026-12-16',
+      ids: [],
+      outflow: 0,
+      income: null,
+      footer: ['日终余额', '对账锚点', '修改', '清除'],
+    })
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-15')).toMatchObject({
+      ids: ['later'],
+      outflow: 30,
+      income: null,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-02')).toMatchObject({
+      ids: ['pay'],
+      outflow: 0,
+      income: 100,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-10')).toMatchObject({
+      ids: [],
+      outflow: 0,
+      income: null,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    expect(presented(days).days.find((day) => day.dayKey === '2026-11-28')).toMatchObject({
+      ids: [],
+      footer: ['日终余额', '对账锚点', '修改', '清除'],
+    })
+    const empty = feedDays([], '储蓄卡', [], [], open, today, true)
+    expect(presented(empty)).toEqual({
+      notice: null,
+      days: [{ dayKey: '2026-12-10', ids: [], outflow: 0, income: null, footer: ['记下日终余额'] }],
+    })
+    expect(empty[0].outflow.toFixed(2)).toBe('0.00')
+  })
+
+  it('shows 对账差额 and 有对账差额。立即跳转 only when a day on screen has a gap', () => {
+    const gapToday = new Date(2026, 11, 6, 18)
+    const spent = routine('spent', 100, at(2026, 12, 2, 9))
+    const gapAnchors = [on('2026-12-01', 5000), on('2026-12-03', 4000), on('2026-12-04', 3000)]
+    const days = feedDays([spent], '储蓄卡', [], gapAnchors, open, gapToday, true)
+    expect(gapNotice(days)).toBe('有对账差额。立即跳转')
+    expect(latestGapDay(days)).toBe('2026-12-04')
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-01')?.footer).toEqual(['日终余额', '对账锚点', '修改', '清除'])
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-04')?.footer).toEqual(['日终余额', '对账锚点', '对账差额', '修改', '清除'])
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-02')).toMatchObject({
+      ids: ['spent'],
+      outflow: 100,
+      income: null,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    expect(presented(days).days.find((day) => day.dayKey === '2026-12-06')).toMatchObject({
+      ids: [],
+      outflow: 0,
+      income: null,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    const matched = feedDays([spent], '储蓄卡', [], [on('2026-12-01', 5000)], open, gapToday, true)
+    expect(gapNotice(matched)).toBeNull()
+    expect(presented(matched).days.find((day) => day.dayKey === '2026-12-01')?.footer).toEqual(['日终余额', '对账锚点', '修改', '清除'])
+    const outside = feedDays([spent], '储蓄卡', [], gapAnchors, { from: '2026-12-05', to: '2026-12-06' }, gapToday, true)
+    expect(gapNotice(outside)).toBeNull()
+    expect(presented(outside).days.every((day) => !day.footer.includes('对账差额'))).toBe(true)
+  })
+
+  it('keeps a quiet day on or before today inside a date filter, and a later day only with a record or an anchor', () => {
+    const filtered = feedDays(records, '储蓄卡', [], anchors, { from: '2026-11-30', to: '2026-12-03' }, today, true)
+    expect(filtered.map((day) => day.dayKey)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01', '2026-11-30'])
+    expect(feedDays(records, '储蓄卡', [], anchors, { from: '2026-11-27', to: '2026-11-28' }, today, true).map((day) => day.dayKey)).toEqual(['2026-11-28', '2026-11-27'])
+    expectMoneyLines(filtered)
+    expect(presented(filtered).days.find((day) => day.dayKey === '2026-11-30')).toMatchObject({
+      ids: [],
+      outflow: 0,
+      income: null,
+      footer: ['日终余额', '记下日终余额'],
+    })
+    expect(presented(filtered).days.find((day) => day.dayKey === '2026-12-02')).toMatchObject({
+      ids: ['pay'],
+      outflow: 0,
+      income: 100,
+    })
+    expect(feedDays(records, '储蓄卡', [], anchors, { from: '2026-12-12', to: '2026-12-16' }, today, true).map((day) => day.dayKey)).toEqual(['2026-12-16', '2026-12-15'])
+    expect(feedDays(records, '储蓄卡', [], anchors, { from: '2026-12-12', to: '2026-12-14' }, today, true)).toEqual([])
+    expect(feedDays(records, '储蓄卡', [], [on('2026-12-01', 1000)], { from: '2026-12-16', to: '2026-12-16' }, today, true)).toEqual([])
+    const futureAnchor = feedDays(records, '储蓄卡', [], [on('2026-12-16', 10)], { from: '2026-12-16', to: '2026-12-16' }, today, true)
+    expect(futureAnchor.map((day) => day.dayKey)).toEqual(['2026-12-16'])
+    expect(presented(futureAnchor).days[0]).toMatchObject({ ids: [], outflow: 0, income: null, footer: ['日终余额', '对账锚点', '修改', '清除'] })
+  })
+
+  it('hides the footer and the gap notice for a category filter and for 全部账户, even when the choice is on', () => {
+    const gapAnchors = [on('2026-12-01', 5000), on('2026-12-03', 4000)]
+    const byCategory = feedDays(records, '储蓄卡', ['routine:宠物粮'], gapAnchors, open, today, true)
+    expect(presented(byCategory)).toEqual({
+      notice: null,
+      days: [
+        { dayKey: '2026-12-15', ids: ['later'], outflow: 30, income: null, footer: [] },
+        { dayKey: '2026-12-01', ids: ['food'], outflow: 20, income: null, footer: [] },
+      ],
+    })
+    const all = feedDays(records, '', [], gapAnchors, open, today, true)
+    expect(all.map((day) => day.dayKey)).toEqual(['2026-12-15', '2026-12-03', '2026-12-02', '2026-12-01'])
+    expect(gapNotice(all)).toBeNull()
+    expect(all.every((day) => day.reconciled === false && day.anchor === null && day.closing === null && day.gap === null)).toBe(true)
+    expect(presented(all).days.find((day) => day.dayKey === '2026-12-02')).toMatchObject({ income: 100, outflow: 0, footer: [] })
+    expect(presented(all).days.find((day) => day.dayKey === '2026-12-03')).toMatchObject({ ids: ['reserve'], outflow: 8, income: null, footer: [] })
+    const cardOn = feedDays(records, '储蓄卡', [], anchors, open, today, true)
+    const reserveOff = feedDays(records, '备用金', [], anchors, open, today, false)
+    expect(cardOn.some((day) => day.reconciled && day.records.length === 0)).toBe(true)
+    expect(presented(reserveOff)).toEqual({
+      notice: null,
+      days: [{ dayKey: '2026-12-03', ids: ['reserve'], outflow: 8, income: null, footer: [] }],
+    })
+  })
+
+  it('keeps days and rows newest-first with the view on or off', () => {
+    const ordered = [
+      routine('older', 7, at(2026, 12, 1, 12)),
+      routine('early', 10, at(2026, 12, 2, 9)),
+      routine('late', 4, at(2026, 12, 2, 18)),
+    ]
+    const day = new Date(2026, 11, 3, 8)
+    const on = feedDays(ordered, '储蓄卡', [], [], open, day, true)
+    const off = feedDays(ordered, '储蓄卡', [], [], open, day, false)
+    expect(on.map((item) => item.dayKey)).toEqual(['2026-12-03', '2026-12-02', '2026-12-01'])
+    expect(off.map((item) => item.dayKey)).toEqual(['2026-12-02', '2026-12-01'])
+    expect(on.find((item) => item.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['late', 'early'])
+    expect(off.find((item) => item.dayKey === '2026-12-02')?.records.map((record) => record.id)).toEqual(['late', 'early'])
+    expect(presented(on).days.find((item) => item.dayKey === '2026-12-03')).toMatchObject({
+      ids: [],
+      outflow: 0,
+      income: null,
+      footer: ['记下日终余额'],
+    })
   })
 })

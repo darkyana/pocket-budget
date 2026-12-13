@@ -149,6 +149,20 @@ export function latestGapDay(days: ReadonlyArray<Pick<ReconciliationDay, 'dayKey
   return latest
 }
 
+export function footerLabels(day: Pick<ReconciliationDay, 'closing' | 'anchor' | 'gap'>): string[] {
+  const labels: string[] = []
+  if (day.closing !== null) labels.push('日终余额')
+  if (day.anchor !== null) labels.push('对账锚点')
+  if (day.gap !== null) labels.push('对账差额')
+  if (day.anchor === null) labels.push('记下日终余额')
+  else labels.push('修改', '清除')
+  return labels
+}
+
+export function gapNotice(days: ReadonlyArray<Pick<ReconciliationDay, 'dayKey' | 'gap'>>): string | null {
+  return latestGapDay(days) === null ? null : '有对账差额。立即跳转'
+}
+
 export function feedDays(
   records: MoneyRecord[],
   account: string,
@@ -156,8 +170,9 @@ export function feedDays(
   anchors: Anchor[],
   dates: { from: string; to: string },
   today: Date,
+  reconciliationView: boolean,
 ): FeedDay[] {
-  if (account && categories.length === 0) {
+  if (account && categories.length === 0 && reconciliationView) {
     return reconciliationDays(account, records, anchors, dates, today).map((day) => ({ ...day, reconciled: true }))
   }
   const visible = filterRecords(effectiveRecords(records), dates).filter((record) => recordMatches(record, account, categories))
