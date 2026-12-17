@@ -29,7 +29,8 @@ export function parseVoucher(text: string): PersistedState {
   if (
     !v || v.format !== VOUCHER_FORMAT ||
     !Number.isSafeInteger(v.schemaVersion) || v.schemaVersion < 1 ||
-    !Array.isArray(records) || !v.settings
+    !Array.isArray(records) ||
+    !v.settings || typeof v.settings !== 'object' || Array.isArray(v.settings)
   ) {
     throw new Error('不是有效的口袋账房凭证文件')
   }
