@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { isRestDay } from './holidays'
-import { autoDayType, syncedDayType, todayDayType } from './derive'
+import { autoDayType, routinePace, routineToday, syncedDayType, todayDayType } from './derive'
 import type { Settings } from './types'
 
 const d = (s: string) => new Date(`${s}T12:00:00`)
@@ -22,8 +22,8 @@ describe('isRestDay 2026 法定节假日表（国办发明电〔2025〕7号）',
   })
 
   it('表外日期退回朴素周末规则', () => {
-    expect(isRestDay(d('2027-01-02'))).toBe(true)
-    expect(isRestDay(d('2027-01-04'))).toBe(false)
+    expect(isRestDay(d('2028-01-02'))).toBe(true)
+    expect(isRestDay(d('2028-01-03'))).toBe(false)
   })
 })
 
@@ -42,9 +42,9 @@ describe('calendar table coverage', () => {
     ['2025-01-01', false],
     ['2025-01-04', true],
     ['2025-01-05', true],
-    ['2027-01-01', false],
-    ['2027-01-02', true],
-    ['2027-01-03', true],
+    ['2028-01-03', false],
+    ['2028-01-01', true],
+    ['2028-01-02', true],
   ] as const)('uses ordinary weekday/weekend rules for %s', (date, expected) => {
     expect(isRestDay(d(date))).toBe(expected)
   })
@@ -124,5 +124,45 @@ describe('syncedDayType 启动对齐', () => {
   it('一致时原样返回', () => {
     const s: Settings = { ...base, dayType: '工作日' }
     expect(syncedDayType(s, d('2026-10-13'))).toBe(s)
+  })
+})
+
+describe('2027 法定节假日表（国办发明电〔2026〕10号）', () => {
+  it('逐日核对假期、调休和普通日期', () => {
+    const holidays = new Set([
+      '01-01', '01-02', '01-03',
+      '02-05', '02-06', '02-07', '02-08', '02-09', '02-10', '02-11', '02-12', '02-13',
+      '04-03', '04-04', '04-05', '05-01', '05-02', '05-03', '05-04', '05-05',
+      '06-09', '09-15', '10-01', '10-02', '10-03', '10-04', '10-05', '10-06', '10-07',
+    ])
+    const work = new Set(['01-31', '02-14', '05-08', '09-26', '10-09'])
+    for (let day = 1; day <= 365; day++) {
+      const date = new Date(2027, 0, day, 12)
+      const key = new Date(Date.UTC(2027, 0, day)).toISOString().slice(5, 10)
+      const weekend = date.getDay() === 0 || date.getDay() === 6
+      expect.soft(isRestDay(date), key).toBe(holidays.has(key) || (weekend && !work.has(key)))
+    }
+  })
+
+  it('北京时间跨年后按当日日型选计划并累计日常额度', () => {
+    vi.stubEnv('TZ', 'Asia/Shanghai')
+    try {
+      const settings = {
+        ...base,
+        dayPlans: { 工作日: [{ name: '三餐', expect: 10 }], 周末日: [{ name: '三餐', expect: 30 }] },
+      }
+      expect(isRestDay(new Date('2026-12-31T23:59:00+08:00'))).toBe(false)
+      for (const [day, plan, amount, possible] of [
+        ['01', '周末日', 30, 30], ['04', '工作日', 10, 100],
+        ['30', '周末日', 30, 500], ['31', '工作日', 10, 510],
+      ] as const) {
+        const now = new Date(`2027-01-${day}T00:01:00+08:00`)
+        expect(todayDayType(settings, now), day).toBe(plan)
+        expect(routineToday([], settings, now).totalExpect, day).toBe(amount)
+        expect(routinePace([], settings, now).possible, day).toBe(possible)
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
