@@ -19,12 +19,12 @@ describe('backup import', () => {
   const replacement = { ...freshState(), records: original.records.slice(0, 1) }
   const backup = buildVoucher(replacement)
 
-  it.each([undefined, null, '4', true, 0, -1, 1.5])('rejects schemaVersion %s without replacing the ledger', async (schemaVersion) => {
+  async function expectRejected(file: unknown) {
     disk.value = structuredClone(original)
     await useApp.getState().init()
     disk.put.mockClear()
     const before = useApp.getState()
-    expect(() => before.importVoucher(JSON.stringify({ ...backup, schemaVersion }))).toThrow('不是有效的口袋账房凭证文件')
+    expect(() => before.importVoucher(JSON.stringify(file))).toThrow('不是有效的口袋账房凭证文件')
     expect(useApp.getState()).toBe(before)
     await Promise.resolve()
     expect(disk.put).not.toHaveBeenCalled()
@@ -32,7 +32,18 @@ describe('backup import', () => {
     expect(useApp.getState().records).toEqual(original.records)
     expect(useApp.getState().settings).toEqual(before.settings)
     expect(disk.value).toEqual(original)
+  }
+
+  it.each([undefined, null, '4', true, 0, -1, 1.5])('rejects schemaVersion %s without replacing the ledger', async (schemaVersion) => {
+    await expectRejected({ ...backup, schemaVersion })
   })
+
+  it.each([undefined, null, 'invalid', 1, true, [], ['invalid']].map(settings => ({ settings })))(
+    'rejects settings $settings without replacing the ledger',
+    async ({ settings }) => {
+      await expectRejected({ ...backup, settings })
+    },
+  )
 
   it('replaces records and settings on valid import and reload', async () => {
     disk.value = structuredClone(original)
