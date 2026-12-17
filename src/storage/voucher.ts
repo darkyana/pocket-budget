@@ -24,9 +24,13 @@ export function buildVoucher(state: PersistedState): VoucherFile {
 }
 
 export function parseVoucher(text: string): PersistedState {
-  const v = JSON.parse(text) as VoucherFile
-  const records = v.records ?? (v as any).events
-  if (!v || v.format !== VOUCHER_FORMAT || !Array.isArray(records) || !v.settings) {
+  const v = JSON.parse(text) as (VoucherFile & { events?: unknown[] }) | null
+  const records = v?.records ?? v?.events
+  if (
+    !v || v.format !== VOUCHER_FORMAT ||
+    !Number.isSafeInteger(v.schemaVersion) || v.schemaVersion < 1 ||
+    !Array.isArray(records) || !v.settings
+  ) {
     throw new Error('不是有效的口袋账房凭证文件')
   }
   return migrate({ schemaVersion: v.schemaVersion, settings: v.settings, records })
