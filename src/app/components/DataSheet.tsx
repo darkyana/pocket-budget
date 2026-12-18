@@ -10,6 +10,7 @@ export function DataSheet({ onClose }: { onClose(): void }) {
   const settings = useApp((s) => s.settings)
   const records = useApp((s) => s.records)
   const clearRecords = useApp((s) => s.clearRecords)
+  const importing = useApp((s) => s.importing)
   const importVoucher = useApp((s) => s.importVoucher)
   const toast = useToast((s) => s.show)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -30,8 +31,10 @@ export function DataSheet({ onClose }: { onClose(): void }) {
 
   async function onImport(file: File) {
     try {
-      importVoucher(await file.text())
-      toast('已导入凭证（整包替换）')
+      if (useApp.getState().importing) return
+      toast('')
+      await importVoucher(file)
+      toast('已导入备份数据')
       onClose()
     } catch (err) {
       toast(err instanceof Error ? `导入失败：${err.message}` : '导入失败')
@@ -39,7 +42,7 @@ export function DataSheet({ onClose }: { onClose(): void }) {
   }
 
   return (
-    <Sheet title="数据管理" onClose={onClose}>
+    <Sheet title="数据管理" onClose={() => { if (!useApp.getState().importing) onClose() }}>
       <div className="dm-label">导出</div>
       <div className="dm-actions">
         <div>
@@ -58,10 +61,10 @@ export function DataSheet({ onClose }: { onClose(): void }) {
       <div className="dm-label">导入</div>
       <div className="dm-actions">
         <div>
-          <button type="button" onClick={() => fileRef.current?.click()}>
-            导入备份数据
+          <button type="button" disabled={importing} onClick={() => fileRef.current?.click()}>
+            {importing ? '正在导入…' : '数据导入'}
           </button>
-          <div className="dm-hint">整包替换当前数据（设置 + 流水）</div>
+          <div className="dm-hint">导入后将覆盖当前内容</div>
         </div>
       </div>
       <div className="dm-label">清空</div>

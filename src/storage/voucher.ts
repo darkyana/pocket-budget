@@ -1,7 +1,7 @@
 import type { MoneyRecord, PersistedState, Settings } from '../core/types'
 import { dayKeyOf } from '../core/time'
 import { effectiveRecords, roundMoney } from '../core/derive'
-import { migrate } from './migrate'
+import { importBackup } from './backup'
 
 export const VOUCHER_FORMAT = 'pocket-budget/voucher'
 
@@ -24,17 +24,7 @@ export function buildVoucher(state: PersistedState): VoucherFile {
 }
 
 export function parseVoucher(text: string): PersistedState {
-  const v = JSON.parse(text) as (VoucherFile & { events?: unknown[] }) | null
-  const records = v?.records ?? v?.events
-  if (
-    !v || v.format !== VOUCHER_FORMAT ||
-    !Number.isSafeInteger(v.schemaVersion) || v.schemaVersion < 1 ||
-    !Array.isArray(records) ||
-    !v.settings || typeof v.settings !== 'object' || Array.isArray(v.settings)
-  ) {
-    throw new Error('不是有效的口袋账房凭证文件')
-  }
-  return migrate({ schemaVersion: v.schemaVersion, settings: v.settings, records })
+  return importBackup(JSON.parse(text), VOUCHER_FORMAT)
 }
 
 export function downloadVoucherFile(state: PersistedState): string {
