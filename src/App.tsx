@@ -20,6 +20,7 @@ const updatedAt = new Date(__CODE_UPDATED_AT__)
 const updatedLabel = `${pad(updatedAt.getMonth() + 1)}/${pad(updatedAt.getDate())} ${pad(updatedAt.getHours())}:${pad(updatedAt.getMinutes())}`
 
 export function App() {
+  const importing = useApp((s) => s.importing)
   const ready = useApp((s) => s.ready)
   const init = useApp((s) => s.init)
   const tab = useApp((s) => s.tab)
@@ -35,7 +36,7 @@ export function App() {
   return (
     <div className="phone-frame">
       {tab === 'today' && overlay === null && <span className="expe-tag">实验版 最近更新 {updatedLabel}</span>}
-      <div className="phone">
+      <div className="phone" inert={importing} aria-busy={importing}>
         <div>
           {overlay === 'quickRetro' ? (
             <QuickRetro />

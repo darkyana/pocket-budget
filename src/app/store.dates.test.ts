@@ -33,7 +33,7 @@ describe('record editing dates', () => {
     vi.mocked(loadState).mockResolvedValueOnce(state)
     await useApp.getState().init()
     expect(useApp.getState().records).toEqual(future)
-    useApp.getState().importVoucher(JSON.stringify(buildVoucher(state)))
+    await useApp.getState().importVoucher(JSON.stringify(buildVoucher(state)))
     expect(useApp.getState().records).toEqual(future)
     useApp.getState().addRhythm('宠物粮', 10, '', '储蓄卡', '2026-10-23')
     expect(useApp.getState().records.slice(0, 4)).toEqual(future)

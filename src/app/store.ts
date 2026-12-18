@@ -13,9 +13,25 @@ export type Overlay = 'quickRetro'
 let seq = 0
 const uid = () => `${Date.now().toString(36)}-${(++seq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
-function persist(s: { settings: Settings; records: MoneyRecord[] }) {
-  const state: PersistedState = { schemaVersion: SCHEMA_VERSION, settings: s.settings, records: s.records }
-  saveState(state).catch((err) => console.error('落盘失败', err))
+type LedgerChange = Partial<Pick<AppState, 'records' | 'settings'>>
+const pendingWrites = new Set<Promise<void>>()
+let initializing: Promise<void> | undefined
+
+function editLedger(change: LedgerChange | ((state: AppState) => LedgerChange)) {
+  if (useApp.getState().importing) throw new Error('正在导入，请稍后再试')
+  useApp.setState(change)
+  const { settings, records } = useApp.getState()
+  const write = saveState({ schemaVersion: SCHEMA_VERSION, settings, records })
+  pendingWrites.add(write)
+  void write.catch((err) => console.error('落盘失败', err)).finally(() => pendingWrites.delete(write))
+}
+
+async function readBackup(file: Blob) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+  } catch {
+    throw new Error('无法读取备份文件')
+  }
 }
 
 function requireAccount(account: string): string {
@@ -134,11 +150,13 @@ interface AppState {
   saveBudget(index: number, next: Settings['budgets'][number]): void
   clearRecords(): void
   factoryReset(): void
-  importVoucher(text: string): void
+  importing: boolean
+  importVoucher(source: string | Blob): Promise<void>
 }
 
 export const useApp = create<AppState>()((set, get) => ({
   ready: false,
+  importing: false,
   settings: freshState().settings,
   records: [],
   tab: 'today',
@@ -148,9 +166,12 @@ export const useApp = create<AppState>()((set, get) => ({
   pendingAccount: '',
 
   async init() {
-    const state = await loadState()
-    await requestPersistence()
-    set({ ready: true, settings: syncedDayType(state.settings, new Date()), records: state.records })
+    if (get().importing) throw new Error('正在导入，请稍后再试')
+    initializing ??= loadState().then(async (state) => {
+      await requestPersistence()
+      set({ ready: true, settings: syncedDayType(state.settings, new Date()), records: state.records })
+    }).finally(() => { initializing = undefined })
+    await initializing
   },
 
   addRhythm(category, amount, note, account, date) {
@@ -165,8 +186,7 @@ export const useApp = create<AppState>()((set, get) => ({
       note,
       account: acct,
     }
-    set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
-    persist(get())
+    editLedger((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
   },
 
   addBudgetEntry(budget, dir, amount, note, account, date) {
@@ -182,8 +202,7 @@ export const useApp = create<AppState>()((set, get) => ({
       note,
       account: acct,
     }
-    set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
-    persist(get())
+    editLedger((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
   },
 
   markFixedExpensePaid(name, payment) {
@@ -204,34 +223,31 @@ export const useApp = create<AppState>()((set, get) => ({
       paid: true,
       account: acct,
     }
-    set((s) => {
+    editLedger((s) => {
       const records = s.records.filter((r) => r.kind !== 'fixed' || r.item !== name || r.periodKey !== periodKey)
       return { records: [...records, e], settings: withUsedAccount(s.settings, acct) }
     })
-    persist(get())
   },
 
   addTransfer(from, to, amount, note, date) {
     validateRecordDate(date)
     const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'transfer', from, to, amount: roundMoney(amount), note }
-    set((s) => ({
+    editLedger((s) => ({
       records: [...s.records, e],
       settings: withTransferTo(withUsedAccount(withAccount(s.settings, to), from), to),
     }))
-    persist(get())
   },
 
   addIncome(account, amount, note, date) {
     validateRecordDate(date)
     const acct = requireAccount(account)
     const e: MoneyRecord = { id: uid(), ts: timestampOf(date), kind: 'income', account: acct, amount: roundMoney(amount), note }
-    set((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
-    persist(get())
+    editLedger((s) => ({ records: [...s.records, e], settings: withUsedAccount(s.settings, acct) }))
   },
 
   editRecord(id, patch) {
     validateRecordDate(patch.date)
-    set((s) => {
+    editLedger((s) => {
       let settings = s.settings
       const records = s.records.map((e): MoneyRecord => {
         if (e.id !== id || e.kind === 'fixed') return e
@@ -257,13 +273,12 @@ export const useApp = create<AppState>()((set, get) => ({
       })
       return { records, settings }
     })
-    persist(get())
   },
 
   saveEntryRecord(id, next) {
     validateRecordDate(next.date)
     const acct = requireAccount(next.account)
-    set((s) => ({
+    editLedger((s) => ({
       records: s.records.map((e): MoneyRecord => {
         if (e.id !== id || (e.kind !== 'routine' && e.kind !== 'budget')) return e
         const ts = timestampOf(next.date, new Date(e.ts))
@@ -272,7 +287,6 @@ export const useApp = create<AppState>()((set, get) => ({
           : { id: e.id, ts, kind: 'budget', budget: next.budget ?? '', dir: next.dir, amount: roundMoney(next.amount), note: next.note, account: acct }
       }),
     }))
-    persist(get())
   },
 
   editFixedExpense(id, patch) {
@@ -289,29 +303,26 @@ export const useApp = create<AppState>()((set, get) => ({
     }
     const records = s.records.filter((e) => e.kind !== 'fixed' || e.item !== payment.item || (e.periodKey !== payment.periodKey && e.periodKey !== periodKey))
     records.push({ ...payment, ts, periodKey, account: acct })
-    set({ records })
-    persist(get())
+    editLedger({ records })
   },
 
   deleteRecord(id) {
-    set((s) => {
+    editLedger((s) => {
       const payment = effectiveRecords(s.records).find((e) => e.id === id && e.kind === 'fixed')
       return { records: s.records.filter((e) => payment?.kind === 'fixed'
         ? e.kind !== 'fixed' || e.item !== payment.item || e.periodKey !== payment.periodKey
         : e.id !== id) }
     })
-    persist(get())
   },
 
   renameAnchor(kind, from, to) {
-    set((s) => {
+    editLedger((s) => {
       const found = kind === 'fixed' ? s.settings.fixedExpenses.find((e) => e.name === to)?.amount : undefined
       const amount = found === undefined ? undefined : roundMoney(found)
       const records = renameRecordAnchor(s.records, kind, from, to).map((e) =>
         amount !== undefined && e.kind === 'fixed' && e.item === to && e.paid ? { ...e, amount } : e)
       return { records }
     })
-    persist(get())
   },
 
   goTab(tab) {
@@ -370,8 +381,7 @@ export const useApp = create<AppState>()((set, get) => ({
       records = renameRecordAnchor(records, 'routine', previous.name, name)
       if (previous.name !== oldTrimmed) records = renameRecordAnchor(records, 'routine', oldTrimmed, name)
     }
-    set({ settings, records })
-    persist(get())
+    editLedger({ settings, records })
     return message
   },
 
@@ -383,12 +393,11 @@ export const useApp = create<AppState>()((set, get) => ({
     const name = next.name.trim()
     settings.budgets[index] = { ...next, name, month: roundMoney(next.month) }
     validateSettings(s.settings, settings)
-    set({ settings, records: renameRecordAnchor(s.records, 'budget', previous.name, name) })
-    persist(get())
+    editLedger({ settings, records: renameRecordAnchor(s.records, 'budget', previous.name, name) })
   },
 
   updateSettings(mutate) {
-    set((s) => {
+    editLedger((s) => {
       const draft = structuredClone(s.settings)
       mutate(draft)
       for (const buckets of Object.values(draft.dayPlans)) {
@@ -405,7 +414,6 @@ export const useApp = create<AppState>()((set, get) => ({
         : e)
       return { settings: draft, records }
     })
-    persist(get())
   },
 
   removeAccount(name) {
@@ -416,7 +424,7 @@ export const useApp = create<AppState>()((set, get) => ({
       (e.kind === 'transfer' && (e.from === name || e.to === name)),
     ).length
     if (used > 0) throw new Error(`「${name}」还有 ${used} 笔流水，先处理后再删`)
-    set({
+    editLedger({
       settings: {
         ...s.settings,
         accounts: s.settings.accounts.filter((a) => a !== name),
@@ -425,7 +433,6 @@ export const useApp = create<AppState>()((set, get) => ({
         ...(s.settings.lastTransferTo === name ? { lastTransferTo: undefined } : {}),
       },
     })
-    persist(get())
   },
 
   setReconciliationAnchor(account, day, amount) {
@@ -436,32 +443,46 @@ export const useApp = create<AppState>()((set, get) => ({
     const next = { account, day, amount: roundMoney(amount) }
     if (index >= 0) anchors[index] = next
     else anchors.push(next)
-    set({ settings: { ...s.settings, anchors } })
-    persist(get())
+    editLedger({ settings: { ...s.settings, anchors } })
   },
 
   clearReconciliationAnchor(account, day) {
     const s = get()
     const anchors = s.settings.anchors.filter((a) => a.account !== account || a.day !== day)
     if (anchors.length === s.settings.anchors.length) return
-    set({ settings: { ...s.settings, anchors } })
-    persist(get())
+    editLedger({ settings: { ...s.settings, anchors } })
   },
 
   clearRecords() {
-    set({ records: [] })
-    persist(get())
+    editLedger({ records: [] })
   },
 
   factoryReset() {
     const fresh = freshState()
-    set({ settings: fresh.settings, records: [] })
-    persist(get())
+    editLedger({ settings: fresh.settings, records: [] })
   },
 
-  importVoucher(text) {
-    const state = parseVoucher(text)
-    set({ settings: state.settings, records: state.records })
-    persist(get())
+  async importVoucher(source) {
+    if (get().importing || initializing) throw new Error('账本正在处理中，请稍后再试')
+    const previous = [...pendingWrites]
+    set({ importing: true })
+    try {
+      const text = typeof source === 'string' ? source : await readBackup(source)
+      let state: PersistedState
+      try {
+        state = parseVoucher(text)
+      } catch {
+        throw new Error('不是有效的口袋账房凭证文件')
+      }
+      try {
+        await Promise.all(previous)
+        await saveState(state)
+      } catch {
+        throw new Error('保存失败，请重试')
+      }
+      set({ settings: state.settings, records: state.records })
+    } finally {
+      set({ importing: false })
+    }
   },
 }))
