@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveRecords, fixedExpensesThisPeriod } from '../core/derive'
+import { effectiveRecords, fixedExpensesThisPeriod, monthOverview } from '../core/derive'
 import { freshState, migrate } from './migrate'
 import { buildVoucher, parseVoucher } from './voucher'
 
@@ -51,6 +51,28 @@ describe('backup compatibility', () => {
     const settings = { ...file.settings, budgets: [{ name: '购物', month: 321.25 }] }
     expect(parse({ settings, records })).toEqual({ schemaVersion: 4, settings, records })
     expect(parse({ records: [] }).records).toEqual([])
+  })
+
+  const unassigned = { id: 'entry', ts: now.getTime(), kind: 'budget', budget: '', dir: 'out', amount: 5, note: '', account: '备用金' }
+
+  it.each([{ budgets: [] }, { budgets: [{ name: '购物', month: 80 }] }])(
+    'preserves an unassigned expense with budgets $budgets',
+    ({ budgets }) => {
+      const state = parse({ settings: { ...file.settings, budgets }, records: [unassigned] })
+      expect(state.records).toEqual([unassigned])
+      expect(monthOverview(state.records, now)).toMatchObject({ totalAmount: 5, unassigned: { count: 1, amount: 5 } })
+      expect(parseVoucher(JSON.stringify(buildVoucher(state)))).toEqual(state)
+    },
+  )
+
+  it('keeps unassigned refunds and still requires a valid direction', () => {
+    const refund = { ...unassigned, dir: 'in' }
+    expect(parse({ records: [refund] }).records).toEqual([refund])
+    expect(() => parse({ records: [{ ...unassigned, dir: 'other' }] })).toThrow()
+  })
+
+  it.each([undefined, null, ' ', '\t', 0, false, {}])('rejects an invalid budget label %j', budget => {
+    expect(() => parse({ records: [row, { ...unassigned, budget }] })).toThrow()
   })
 
   it('retains existing parsing for extensions, aliases and fractional values', () => {

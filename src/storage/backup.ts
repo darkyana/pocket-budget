@@ -98,7 +98,7 @@ function checkRecords(records: unknown[], version: number) {
         check(name(r.category))
         break
       case 'budget':
-        check(name(r.budget) && (r.dir === 'out' || r.dir === 'in'))
+        check((r.budget === '' || name(r.budget)) && (r.dir === 'out' || r.dir === 'in'))
         break
       case 'fixed':
         check(name(r.item) && typeof r.paid === 'boolean')
